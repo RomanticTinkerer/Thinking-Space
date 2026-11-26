@@ -8,6 +8,7 @@ object AppSettings {
     const val GROUP_BY_APP = "group_by_app"
     const val HIDE_STATUS_BAR = "hide_status_bar"
     const val LAYOUT = "gallery_layout"
+    const val CROP_OUTLINE = "crop_outline"
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
@@ -16,4 +17,7 @@ object AppSettings {
 
     /** Saved screenshots are cut below the status bar. */
     fun hideStatusBar(context: Context) = prefs(context).getBoolean(HIDE_STATUS_BAR, true)
+
+    /** The capture screen shows crop handles on the screenshot straight away. */
+    fun cropOutline(context: Context) = prefs(context).getBoolean(CROP_OUTLINE, true)
 }

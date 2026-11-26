@@ -10,6 +10,8 @@ import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
@@ -17,9 +19,11 @@ import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
 import com.openthinking.blankassistant.audio.RecordingService
 import com.openthinking.blankassistant.audio.VoiceNoteRecorder
+import com.openthinking.blankassistant.editor.EditorActivity
 import com.openthinking.blankassistant.events.CalendarEvent
 import com.openthinking.blankassistant.events.EventParser
 import com.openthinking.blankassistant.events.AddEventActivity
@@ -54,6 +58,10 @@ import java.io.File
  *
  * Nothing is written to shared storage until the user chooses Edit or Save; dismissing discards
  * everything, including any in-progress recording.
+ *
+ * After the editor, the capture screen comes back on the edited screenshot ([EXTRA_EDITED], shown by
+ * [AssistInteractionService]), so a voice or text note can still be added. That screenshot is already
+ * saved: Save just adds the notes, and the delete button deletes it.
  */
 class AssistSession(sessionContext: Context) :
     VoiceInteractionSession(sessionContext),
@@ -87,13 +95,14 @@ class AssistSession(sessionContext: Context) :
     private var event: CalendarEvent? = null // the one "Remind me" is about: the first that is still ahead
     private var eventRemindAt = 0L
     private var sourceApp: String? = null // package of the app the screenshot was taken in
+    private var edited = false // back from the editor: the screenshot is already saved
 
     override fun onCreateContentView(): View = overlay
 
     /** Which app is on screen: the assist data names the foreground activity. */
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
-        sourceApp = structure?.activityComponent?.packageName
+        if (!edited) sourceApp = structure?.activityComponent?.packageName
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
@@ -105,10 +114,20 @@ class AssistSession(sessionContext: Context) :
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDecorFitsSystemWindows(false)
+            // Keyboard for the text note; the overlay moves its controls above it itself.
+            clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         }
 
         resetState()
         overlay.prepare()
+        @Suppress("DEPRECATION")
+        val editedUri = args?.getParcelable<Uri>(EXTRA_EDITED)
+        if (editedUri != null) {
+            screenshotTimeout?.cancel()
+            reopen(editedUri)
+            return
+        }
         if (showFlags and SHOW_WITH_SCREENSHOT == 0) {
             // The system will not send a screenshot; don't wait for one.
             overlay.showUnavailable()
@@ -126,13 +145,46 @@ class AssistSession(sessionContext: Context) :
 
     /** Null when "Use screenshot" is off, or the foreground window is FLAG_SECURE. */
     override fun onHandleScreenshot(screenshot: Bitmap?) {
+        if (edited) return // showing the edited screenshot, not a new capture
         if (screenshot == null) {
             overlay.showUnavailable()
             return
         }
         this.screenshot = screenshot
-        overlay.showScreenshot(screenshot)
+        // The crop box starts below the status bar when that is cut off anyway, so what you see is what is saved.
+        val crop = if (AppSettings.cropOutline(context)) RectF(0f, statusBarCut(screenshot) / screenshot.height.toFloat(), 1f, 1f) else null
+        overlay.showScreenshot(screenshot, crop)
         readText(screenshot)
+    }
+
+    /** Back from the editor: show the saved, edited screenshot with its pin and note, ready for more notes. */
+    private fun reopen(uri: Uri) {
+        edited = true
+        uiScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val base = CaptureStore.displayName(context, uri)?.removeSuffix(".png")
+                val shot = runCatching {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                }.onFailure { Timber.w(it, "Could not load the edited screenshot") }.getOrNull()
+                if (base != null && shot != null) base to shot else null
+            }
+            if (loaded == null) { // deleted meanwhile, or unreadable: nothing to come back to
+                finish()
+                return@launch
+            }
+            val (base, shot) = loaded
+            savedImageUri = uri
+            savedBaseName = base
+            val meta = MemoryMeta(context)
+            pinned = meta.pinned(base)
+            overlay.setPinned(pinned)
+            overlay.setTextNote(meta.caption(base))
+            screenshot = shot
+            overlay.showScreenshot(shot, crop = null) // the editor has its own crop
+            readText(shot) // the edit may have changed the text (cropped, drawn over)
+        }
     }
 
     /** Reads the text in the capture in the background, once the opening animation is done (it would make it stutter). */
@@ -182,6 +234,26 @@ class AssistSession(sessionContext: Context) :
     // --- CaptureOverlayView.Listener ---------------------------------------------------------
 
     override fun onDismiss() = finish()
+
+    override fun onDiscard() {
+        val uri = savedImageUri
+        val base = savedBaseName
+        if (!edited || uri == null || base == null || busy) {
+            finish()
+            return
+        }
+        // Saved before the editor opened, so throwing it away means deleting it, the same way the gallery does.
+        busy = true
+        overlay.setBusy(true)
+        uiScope.launch {
+            withContext(Dispatchers.IO) {
+                Reminders.cancel(context, uri, base)
+                MemoryMeta(context).forget(base)
+                CaptureStore.delete(context, uri)
+            }
+            finish()
+        }
+    }
 
     override fun onRecordToggle() {
         val active = recorder
@@ -311,18 +383,22 @@ class AssistSession(sessionContext: Context) :
         pending = null
         val bitmap = screenshot ?: return
         val note = noteFile
+        val crop = overlay.cropRect()
+        val textNote = overlay.textNote()
 
         uiScope.launch {
             val (imageUri, noteSaved) = withContext(Dispatchers.IO) {
                 if (savedImageUri == null) {
-                    CaptureStore.saveScreenshot(context, withoutStatusBar(bitmap))?.let { (uri, base) ->
+                    CaptureStore.saveScreenshot(context, crop?.let { cropped(bitmap, it) } ?: withoutStatusBar(bitmap))?.let { (uri, base) ->
                         savedImageUri = uri
                         savedBaseName = base
                     }
                 }
                 val base = savedBaseName
-                if (savedImageUri != null && base != null) applyOptions(savedImageUri!!, base)
+                if (savedImageUri != null && base != null) applyOptions(savedImageUri!!, base, textNote)
                 val noteUri = if (savedImageUri != null && base != null && note != null) {
+                    // A new take replaces a voice note the screenshot already has (recorded before Edit).
+                    CaptureStore.findNote(context, savedImageUri!!)?.let { CaptureStore.deleteNote(context, it) }
                     CaptureStore.saveVoiceNote(context, note, base)
                 } else {
                     null
@@ -346,10 +422,11 @@ class AssistSession(sessionContext: Context) :
         }
     }
 
-    /** Pin, reminder and the text that was already read go onto the saved screenshot. */
-    private fun applyOptions(uri: Uri, base: String) {
+    /** Pin, text note, reminder and the text that was already read go onto the saved screenshot. */
+    private fun applyOptions(uri: Uri, base: String, textNote: String) {
         val meta = MemoryMeta(context)
-        if (pinned) meta.setPinned(base, true)
+        meta.setPinned(base, pinned) // after an edit it can also be unpinned again
+        meta.setCaption(base, textNote) // after an edit the field starts with the caption, so this keeps or changes it
         // Saves the gallery from reading the same screenshot again. Still null if the user was quicker than the reader.
         ocrText?.let { meta.setOcr(base, it) }
         sourceApp?.let { meta.setApp(base, it) }
@@ -360,15 +437,27 @@ class AssistSession(sessionContext: Context) :
     }
 
     /** The saved copy has no status bar (clock, battery, notifications), unless that is switched off in settings. */
-    private fun withoutStatusBar(shot: Bitmap): Bitmap {
-        if (!AppSettings.hideStatusBar(context)) return shot
+    private fun withoutStatusBar(shot: Bitmap): Bitmap = cropped(shot, RectF(0f, statusBarCut(shot) / shot.height.toFloat(), 1f, 1f))
+
+    /** Status bar height in the screenshot's pixels, or 0 when it is kept (setting off) or looks wrong. */
+    private fun statusBarCut(shot: Bitmap): Int {
+        if (!AppSettings.hideStatusBar(context)) return 0
         val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
         val bar = if (id > 0) context.resources.getDimensionPixelSize(id) else 0
         // The screenshot can be scaled compared with the screen.
         val cut = (bar * shot.width / context.resources.displayMetrics.widthPixels.toFloat()).toInt()
-        if (cut <= 0 || cut >= shot.height / 4) return shot
+        return if (cut <= 0 || cut >= shot.height / 4) 0 else cut
+    }
+
+    /** [shot] cut to [box] (fractions of it); the same bitmap when the box is the whole thing. */
+    private fun cropped(shot: Bitmap, box: RectF): Bitmap {
+        val l = (box.left * shot.width).toInt().coerceIn(0, shot.width - 1)
+        val t = (box.top * shot.height).toInt().coerceIn(0, shot.height - 1)
+        val r = (box.right * shot.width).toInt().coerceIn(l + 1, shot.width)
+        val b = (box.bottom * shot.height).toInt().coerceIn(t + 1, shot.height)
+        if (l == 0 && t == 0 && r == shot.width && b == shot.height) return shot
         val readable = if (shot.config == Bitmap.Config.HARDWARE) shot.copy(Bitmap.Config.ARGB_8888, false) ?: return shot else shot
-        return Bitmap.createBitmap(readable, 0, cut, readable.width, readable.height - cut)
+        return Bitmap.createBitmap(readable, l, t, r - l, b - t)
     }
 
     private fun share(uri: Uri) {
@@ -396,6 +485,7 @@ class AssistSession(sessionContext: Context) :
         val intent = Intent()
             .setClassName(context.packageName, EDITOR_ACTIVITY)
             .setData(uri)
+            .putExtra(EditorActivity.EXTRA_BACK_TO_CAPTURE, true)
         try {
             startActivityFromSession(intent)
         } catch (e: Exception) {
@@ -433,6 +523,7 @@ class AssistSession(sessionContext: Context) :
         eventRemindAt = 0L
         sourceApp = null
         pinned = false
+        edited = false
     }
 
     /** Stops any recording and deletes the temporary note; safe to call repeatedly. */
@@ -455,9 +546,11 @@ class AssistSession(sessionContext: Context) :
         Toast.makeText(context, resId, Toast.LENGTH_SHORT).show()
     }
 
-    private companion object {
-        const val SCREENSHOT_TIMEOUT_MS = 1_500L
-        const val OCR_DELAY_MS = 1_200L
-        const val EDITOR_ACTIVITY = "com.openthinking.blankassistant.editor.EditorActivity"
+    companion object {
+        /** Uri of an edited screenshot to show instead of a new capture. */
+        const val EXTRA_EDITED = "com.openthinking.blankassistant.EDITED"
+        private const val SCREENSHOT_TIMEOUT_MS = 1_500L
+        private const val OCR_DELAY_MS = 1_200L
+        private const val EDITOR_ACTIVITY = "com.openthinking.blankassistant.editor.EditorActivity"
     }
 }

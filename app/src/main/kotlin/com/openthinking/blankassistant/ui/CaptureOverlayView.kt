@@ -13,11 +13,15 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -28,6 +32,9 @@ import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -36,14 +43,16 @@ import android.widget.TextView
 import com.dot.gallery.R as EditorR
 import com.openthinking.blankassistant.R
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Full-screen assistant overlay.
  *
  * When the screenshot arrives it is shown full-bleed (with a quick shutter flash), then morphs down
- * into a rounded thumbnail over a pure black backdrop. Below it sit a row of small option chips
- * (Pin, Remind, Share, Copy text, Calendar) and three separate tiles: Edit (filled), Record and Save
- * (tonal). Colours follow the wallpaper on Android 12+ (see [Palette]).
+ * into a rounded thumbnail over a pure black backdrop, with crop handles on it (unless switched off
+ * in settings). Below it sit a row of small option chips (Pin, Remind, Note, Share, Copy text) and
+ * three separate tiles: Edit (filled), Record and Save (tonal). Colours follow the wallpaper on
+ * Android 12+ (see [Palette]).
  *
  * It is a plain [View] tree with no AndroidX/Material dependency, because it lives in the
  * assistant session window rather than in an Activity.
@@ -60,6 +69,8 @@ class CaptureOverlayView(
         fun onRecordReset()
         fun onSave()
         fun onDismiss()
+        /** The delete button: unlike [onDismiss], this also deletes a screenshot that was already saved. */
+        fun onDiscard()
         fun onPin(pinned: Boolean)
         fun onShare()
         fun onCopyText()
@@ -94,12 +105,15 @@ class CaptureOverlayView(
 
     private val imageView = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
 
+    private val cropView = CropView(context, c.primary.fill).apply { visibility = GONE }
+
     /** Holds the screenshot; this is the thing that morphs down. */
     private val frame = FrameLayout(context).apply {
         visibility = INVISIBLE
         // Swallow taps so touching the screenshot itself doesn't fall through to the dismiss scrim.
         isClickable = true
         addView(imageView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(cropView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     private val flash = View(context).apply {
@@ -120,14 +134,14 @@ class CaptureOverlayView(
     private val statusText = TextView(context).apply {
         flex(DesignLanguages.default.type.labelLarge)
         setTextColor(c.secondary.content)
-        textSize = 14f
+        textSize = 12.5f
         gravity = Gravity.CENTER
         visibility = GONE
         background = GradientDrawable().apply {
             cornerRadius = dp(100f)
             setColor(c.secondary.fill)
         }
-        setPadding(dp(16f).toInt(), dp(7f).toInt(), dp(16f).toInt(), dp(7f).toInt())
+        setPadding(dp(14f).toInt(), dp(5f).toInt(), dp(14f).toInt(), dp(5f).toInt())
     }
 
     private var pinned = false
@@ -146,6 +160,49 @@ class CaptureOverlayView(
     }
     private val copyChip = OptionChip().apply { setOnClickListener { listener.onCopyText() } }
 
+    /** A text note (the screenshot's caption). The chip opens the field above the chips. */
+    private val noteChip = OptionChip().apply { setOnClickListener { toggleNote() } }
+    private var noteOpen = false
+
+    private val noteField = EditText(context).apply {
+        flex(DesignLanguages.default.type.bodyLarge)
+        textSize = 15f
+        setTextColor(c.onSurface)
+        setHintTextColor(c.onSurface and 0x00FFFFFF or 0x99000000.toInt())
+        setHint(R.string.hint_note)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) // Done key instead of a new line
+        maxLines = 3
+        background = GradientDrawable().apply {
+            cornerRadius = dp(20f)
+            setColor(c.surfaceHigh)
+        }
+        setPadding(dp(16f).toInt(), dp(10f).toInt(), dp(16f).toInt(), dp(10f).toInt())
+        visibility = GONE
+        setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) { closeNote(); true } else false
+        }
+    }
+
+    private fun toggleNote() = if (noteOpen) closeNote() else openNote()
+
+    private fun openNote() {
+        noteOpen = true
+        noteField.visibility = VISIBLE
+        noteField.requestFocus()
+        noteField.setSelection(noteField.length())
+        context.getSystemService(InputMethodManager::class.java).showSoftInput(noteField, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun closeNote() {
+        noteOpen = false
+        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(noteField.windowToken, 0)
+        noteField.clearFocus()
+        noteField.visibility = GONE
+        refreshChips()
+    }
+
     /** Small pill-shaped options above the tiles. Scrolls sideways if a narrow screen cannot fit them all. */
     private val optionsRow = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
@@ -155,12 +212,12 @@ class CaptureOverlayView(
             LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                for (chip in listOf(pinChip, remindChip, shareChip, copyChip)) {
+                for (chip in listOf(pinChip, remindChip, noteChip, shareChip, copyChip)) {
                     addView(
                         chip,
                         LinearLayout.LayoutParams(WRAP_CONTENT, dp(CHIP_DP).toInt()).apply {
-                            marginStart = dp(4f).toInt()
-                            marginEnd = dp(4f).toInt()
+                            marginStart = dp(3f).toInt()
+                            marginEnd = dp(3f).toInt()
                         },
                     )
                 }
@@ -211,11 +268,14 @@ class CaptureOverlayView(
     }
 
     private fun tile(weight: Float = 1f) = LinearLayout.LayoutParams(0, dp(TILE_DP).toInt(), weight).apply {
-        marginStart = dp(5f).toInt()
-        marginEnd = dp(5f).toInt()
+        marginStart = dp(4f).toInt()
+        marginEnd = dp(4f).toInt()
     }
 
-    /** Top-right corner of the framed screenshot: throw the capture away (nothing is saved until Save/Edit). */
+    /**
+     * Throws the capture away (nothing is saved until Save/Edit). Sits on the framed screenshot's top-right
+     * corner, or in the screen's top-right corner when the crop handles need that corner.
+     */
     private val deleteButton = ImageView(context).apply {
         setImageResource(R.drawable.ic_delete)
         imageTintList = ColorStateList.valueOf(c.onSurface)
@@ -229,7 +289,7 @@ class CaptureOverlayView(
         )
         alpha = 0f
         visibility = INVISIBLE
-        setOnClickListener { listener.onDismiss() }
+        setOnClickListener { listener.onDiscard() }
     }
 
     private val controls = LinearLayout(context).apply {
@@ -239,10 +299,11 @@ class CaptureOverlayView(
         alpha = 0f
         addView(
             statusText,
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(14f).toInt() },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() },
         )
         val width = minOf(screenW - dp(32f).toInt(), dp(420f).toInt())
-        addView(optionsRow, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(12f).toInt() })
+        addView(noteField, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
+        addView(optionsRow, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
         addView(pill, LinearLayout.LayoutParams(width, WRAP_CONTENT))
     }
 
@@ -319,6 +380,9 @@ class CaptureOverlayView(
     }
 
     private var frameCornerRadius = 0f
+    private var cropOn = false
+    private var frameW = 0
+    private var frameH = 0
     private var shown = false
     private var busy = false
     private var textReady = false
@@ -333,7 +397,7 @@ class CaptureOverlayView(
 
     init {
         addView(scrim, LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addView(frame, LayoutParams(screenW, screenH, Gravity.TOP or Gravity.START))
+        addView(frame, LayoutParams(screenW, screenH, Gravity.CENTER))
         addView(flash, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(deleteButton, LayoutParams(dp(DELETE_DP).toInt(), dp(DELETE_DP).toInt(), Gravity.TOP or Gravity.START))
         addView(message, LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
@@ -346,20 +410,17 @@ class CaptureOverlayView(
             controls,
             // MATCH_PARENT width: with WRAP_CONTENT the button group got squeezed to the status text's width.
             LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-                bottomMargin = dp(28f).toInt()
+                bottomMargin = dp(BOTTOM_DP).toInt()
             },
         )
 
-        // The session's content frame is wrap_content high; claim the whole screen explicitly.
-        frame.pivotX = screenW / 2f
-        frame.pivotY = screenH / 2f
-
         setOnApplyWindowInsetsListener { _, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.navigationBars())
             topInset = insets.getInsets(WindowInsets.Type.statusBars()).top
             (eventCard.layoutParams as LayoutParams).topMargin = dp(EVENT_TOP_DP).toInt() + topInset
-            bottomInset = bars.bottom
-            (controls.layoutParams as LayoutParams).bottomMargin = dp(28f).toInt() + bottomInset
+            bottomInset = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            // The keyboard (typing a note) lifts the controls; the screenshot stays where it is.
+            val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+            (controls.layoutParams as LayoutParams).bottomMargin = dp(BOTTOM_DP).toInt() + maxOf(bottomInset, ime)
             controls.requestLayout()
             insets
         }
@@ -396,6 +457,9 @@ class CaptureOverlayView(
             button.scaleY = 1f
         }
         scrim.alpha = 0f
+        cropView.visibility = GONE
+        noteField.setText("")
+        if (noteOpen) closeNote()
         setNoteState(NoteState.NONE)
         setBusy(false)
         pinned = false
@@ -409,13 +473,30 @@ class CaptureOverlayView(
         }
     }
 
-    /** Plays the capture animation: full-bleed screenshot -> zooms out into the white frame. */
-    fun showScreenshot(bitmap: Bitmap) {
+    /**
+     * Plays the capture animation: full-bleed screenshot -> zooms out into the frame.
+     * [crop] is where the crop handles start (fractions of the image); null shows none.
+     */
+    fun showScreenshot(bitmap: Bitmap, crop: RectF?) {
         if (shown) return
         shown = true
         message.visibility = GONE
         imageView.setImageBitmap(bitmap)
 
+        // The frame takes the image's shape: an edited (cropped) screenshot is no longer screen-shaped.
+        val aspect = bitmap.height / bitmap.width.toFloat()
+        if (screenW * aspect <= screenH) {
+            frameW = screenW
+            frameH = (screenW * aspect).toInt()
+        } else {
+            frameW = (screenH / aspect).toInt()
+            frameH = screenH
+        }
+        frame.layoutParams = LayoutParams(frameW, frameH, Gravity.CENTER)
+        frame.pivotX = frameW / 2f
+        frame.pivotY = frameH / 2f
+
+        cropOn = crop != null
         val scale = targetScale()
         val translationY = targetTranslationY()
         frameCornerRadius = outerCorner / scale
@@ -432,12 +513,27 @@ class CaptureOverlayView(
         frame.visibility = VISIBLE
         controls.visibility = VISIBLE
 
-        // Pin the delete button to the top-right corner of the scaled-down frame.
-        val frameW = screenW * scale
-        val frameTop = screenH / 2f + translationY - screenH * scale / 2f
-        deleteButton.x = (screenW - frameW) / 2f + frameW - dp(DELETE_DP) - dp(12f)
-        deleteButton.y = frameTop + dp(12f)
+        if (cropOn) {
+            // The crop handles own the frame's corners, so the delete button goes to the screen's top-right
+            // corner, kept in from the edge: rounded screen corners and thick bezels hide the very edge.
+            deleteButton.x = screenW - dp(DELETE_DP) - keepInPx()
+            deleteButton.y = maxOf(topInset.toFloat(), keepInPx()) + dp(4f)
+        } else {
+            // Pinned to the top-right corner of the scaled-down frame.
+            val shownW = frameW * scale
+            val frameTop = screenH / 2f + translationY - frameH * scale / 2f
+            deleteButton.x = (screenW + shownW) / 2f - dp(DELETE_DP) - dp(12f)
+            deleteButton.y = frameTop + dp(12f)
+        }
         deleteButton.visibility = VISIBLE
+
+        if (crop != null) {
+            cropView.rect.set(crop)
+            cropView.scale = scale
+            cropView.cornerRadius = frameCornerRadius
+            cropView.alpha = 0f
+            cropView.visibility = VISIBLE
+        }
 
         endScale = scale
         endTranslationY = translationY
@@ -489,6 +585,7 @@ class CaptureOverlayView(
                 ObjectAnimator.ofFloat(controls, SCALE_Y, 0.9f, 1f).setDuration(420),
                 ObjectAnimator.ofFloat(controls, TRANSLATION_Y, dp(24f), 0f).setDuration(420),
                 ObjectAnimator.ofFloat(deleteButton, ALPHA, 0f, 1f).setDuration(240).apply { startDelay = 140 },
+                ObjectAnimator.ofFloat(cropView, ALPHA, 0f, 1f).setDuration(300).apply { startDelay = 200 },
                 ObjectAnimator.ofFloat(deleteButton, SCALE_X, 0.5f, 1f).setDuration(380).apply { startDelay = 140; interpolator = pop },
                 ObjectAnimator.ofFloat(deleteButton, SCALE_Y, 0.5f, 1f).setDuration(380).apply { startDelay = 140; interpolator = pop },
             )
@@ -547,6 +644,7 @@ class CaptureOverlayView(
         deleteButton.alpha = 1f
         deleteButton.scaleX = 1f
         deleteButton.scaleY = 1f
+        cropView.alpha = 1f
         for (button in listOf(editButton, recordButton, saveButton)) {
             button.alpha = 1f
             button.scaleX = 1f
@@ -594,6 +692,7 @@ class CaptureOverlayView(
         val recording = state == NoteState.RECORDING
         recordingRow.visibility = if (recording) VISIBLE else GONE
         optionsRow.visibility = if (recording) GONE else VISIBLE
+        if (recording && noteOpen) closeNote()
         editButton.visibility = if (recording) GONE else VISIBLE
         recordButton.visibility = if (recording) GONE else VISIBLE
         saveButton.visibility = if (recording) GONE else VISIBLE
@@ -615,8 +714,10 @@ class CaptureOverlayView(
         }
     }
 
-    /** Pin shows what is set; the other chips never change. */
+    /** Pin and Note show what is set; the other chips never change. */
     private fun refreshChips() {
+        val hasNote = noteField.text.isNotBlank()
+        noteChip.show(R.drawable.ic_note, context.getString(if (hasNote) R.string.chip_note_added else R.string.chip_note), hasNote)
         pinChip.show(
             if (pinned) R.drawable.ic_star else R.drawable.ic_star_border,
             context.getString(if (pinned) R.string.chip_pinned else R.string.chip_pin),
@@ -635,6 +736,23 @@ class CaptureOverlayView(
         copyChip.isEnabled = state == TextState.READY && !busy
         textReady = state == TextState.READY
     }
+
+    /** Pin as already set on a saved screenshot. */
+    fun setPinned(pinned: Boolean) {
+        this.pinned = pinned
+        refreshChips()
+    }
+
+    /** The text note typed so far. */
+    fun textNote(): String = noteField.text.toString().trim()
+
+    fun setTextNote(text: String) {
+        noteField.setText(text)
+        refreshChips()
+    }
+
+    /** Where the crop handles are, as fractions of the screenshot; null when they are not shown. */
+    fun cropRect(): RectF? = if (cropView.visibility == VISIBLE) RectF(cropView.rect) else null
 
     /** Slides the "event found" card in from the top ([title] null hides it). */
     fun setEvent(title: String?, whenText: String = "", canRemind: Boolean = false) {
@@ -690,7 +808,8 @@ class CaptureOverlayView(
         editButton.isEnabled = !busy
         recordButton.isEnabled = !busy
         saveButton.isEnabled = !busy
-        for (chip in listOf(pinChip, remindChip, shareChip)) chip.isEnabled = !busy
+        for (chip in listOf(pinChip, remindChip, noteChip, shareChip)) chip.isEnabled = !busy
+        noteField.isEnabled = !busy
         for (button in listOf(eventCalendar, eventRemind, eventClose)) button.isEnabled = !busy
         copyChip.isEnabled = textReady && !busy
         stopButton.isEnabled = !busy
@@ -708,12 +827,18 @@ class CaptureOverlayView(
     // --- Geometry ----------------------------------------------------------------------------
 
     private fun controlsReservePx(): Float = dp(CONTROLS_RESERVE_DP) + bottomInset
-    private fun topMarginPx(): Float = dp(TOP_MARGIN_DP)
+
+    /** With crop handles the delete button sits above the frame, so the frame starts below it. */
+    private fun topMarginPx(): Float =
+        if (cropOn) maxOf(topInset.toFloat(), keepInPx()) + dp(4f + DELETE_DP + 10f) else dp(TOP_MARGIN_DP)
+
+    /** How far to stay from the screen's edge in a corner (about where a rounded corner's curve ends). */
+    private fun keepInPx(): Float = maxOf(dp(16f), cornerRadiusPx() * 0.35f)
 
     /** Largest scale (capped) at which the framed screenshot still clears the action pill. */
     private fun targetScale(): Float {
         val available = screenH - controlsReservePx() - topMarginPx()
-        return (available / screenH).coerceIn(0.4f, MAX_SCALE)
+        return (available / frameH).coerceIn(0.4f, MAX_SCALE)
     }
 
     /** Vertical shift that centres the scaled frame in the space above the pill. */
@@ -766,6 +891,121 @@ class CaptureOverlayView(
         }
     }
 
+    /**
+     * Crop handles over the framed screenshot, like Essential Space: drag a corner or an edge, or the
+     * middle to move the whole box. It lives inside the scaled-down frame and works in the frame's own
+     * pixels, so lines and touch targets are divided by [scale] to stay the same size on screen.
+     */
+    private class CropView(context: Context, accent: Int) : View(context) {
+        val rect = RectF(0f, 0f, 1f, 1f) // fractions of the screenshot
+        var scale = 1f
+        var cornerRadius = 0f // the frame's, in frame pixels: the box follows the rounded corners
+
+        private val d = context.resources.displayMetrics.density
+        private val shade = Paint().apply { color = 0x99000000.toInt() }
+        private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+        private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = accent
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val shadePath = Path().apply { fillType = Path.FillType.EVEN_ODD }
+        private val box = RectF()
+        private var grab = 0
+        private var lastX = 0f
+        private var lastY = 0f
+
+        override fun onDraw(canvas: Canvas) {
+            handle.strokeWidth = 4f * d / scale
+            outline.strokeWidth = 1.5f * d / scale
+            val inset = handle.strokeWidth / 2f // the frame clips at its edge; keep the lines inside it
+            box.set(rect.left * width + inset, rect.top * height + inset, rect.right * width - inset, rect.bottom * height - inset)
+            val r = minOf(cornerRadius, box.width() / 2f, box.height() / 2f)
+
+            shadePath.rewind()
+            shadePath.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+            shadePath.addRoundRect(box, r, r, Path.Direction.CW)
+            canvas.drawPath(shadePath, shade)
+            canvas.drawRoundRect(box, r, r, outline)
+
+            // Four corner brackets that bend around the rounded corners.
+            val arm = r + 18f * d / scale
+            val (l, t, rt, b) = listOf(box.left, box.top, box.right, box.bottom)
+            for ((x, y) in listOf(l to t, rt to t, rt to b, l to b)) {
+                val sx = if (x == l) 1f else -1f
+                val sy = if (y == t) 1f else -1f
+                val start = when {
+                    sx > 0 && sy > 0 -> 180f
+                    sx < 0 && sy > 0 -> 270f
+                    sx < 0 -> 0f
+                    else -> 90f
+                }
+                val bracket = Path()
+                bracket.moveTo(x, y + sy * arm)
+                bracket.lineTo(x, y + sy * r)
+                val ox = if (sx > 0) x else x - 2 * r
+                val oy = if (sy > 0) y else y - 2 * r
+                // Arc from the vertical arm to the horizontal one, clockwise or not depending on the corner.
+                val clockwise = sx * sy > 0
+                bracket.arcTo(RectF(ox, oy, ox + 2 * r, oy + 2 * r), if (clockwise) start else start + 90f, if (clockwise) 90f else -90f)
+                bracket.lineTo(x + sx * arm, y)
+                canvas.drawPath(bracket, handle)
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val reach = 28f * d / scale
+                    val l = rect.left * w
+                    val t = rect.top * h
+                    val r = rect.right * w
+                    val b = rect.bottom * h
+                    val inX = e.x in (l - reach)..(r + reach)
+                    val inY = e.y in (t - reach)..(b + reach)
+                    grab = 0
+                    if (inY && abs(e.x - l) < reach) grab = grab or LEFT else if (inY && abs(e.x - r) < reach) grab = grab or RIGHT
+                    if (inX && abs(e.y - t) < reach) grab = grab or TOP else if (inX && abs(e.y - b) < reach) grab = grab or BOTTOM
+                    if (grab == 0 && e.x in l..r && e.y in t..b) grab = MOVE
+                    lastX = e.x
+                    lastY = e.y
+                    return grab != 0
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (e.x - lastX) / w
+                    val dy = (e.y - lastY) / h
+                    lastX = e.x
+                    lastY = e.y
+                    val minW = MIN_DP * d / scale / w
+                    val minH = MIN_DP * d / scale / h
+                    if (grab == MOVE) {
+                        rect.offset(dx.coerceIn(-rect.left, 1f - rect.right), dy.coerceIn(-rect.top, 1f - rect.bottom))
+                    } else {
+                        if (grab and LEFT != 0) rect.left = (rect.left + dx).coerceIn(0f, rect.right - minW)
+                        if (grab and RIGHT != 0) rect.right = (rect.right + dx).coerceIn(rect.left + minW, 1f)
+                        if (grab and TOP != 0) rect.top = (rect.top + dy).coerceIn(0f, rect.bottom - minH)
+                        if (grab and BOTTOM != 0) rect.bottom = (rect.bottom + dy).coerceIn(rect.top + minH, 1f)
+                    }
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> grab = 0
+            }
+            return true
+        }
+
+        private companion object {
+            const val LEFT = 1
+            const val TOP = 2
+            const val RIGHT = 4
+            const val BOTTOM = 8
+            const val MOVE = 16
+            const val MIN_DP = 64f
+        }
+    }
+
     /** Separate rounded tile: icon over a caption. */
     private inner class ActionButton(
         icon: Int,
@@ -787,16 +1027,16 @@ class CaptureOverlayView(
             }
             background = RippleDrawable(ColorStateList.valueOf(tone.content and 0x00FFFFFF or 0x33000000), shape(tone.fill), shape(Color.WHITE))
 
-            val iconSize = dp(26f).toInt()
+            val iconSize = dp(22f).toInt()
             iconView.imageTintList = ColorStateList.valueOf(tone.content)
             addView(iconView, LayoutParams(iconSize, iconSize))
 
             labelView.flex(DesignLanguages.default.type.labelMedium)
             labelView.setTextColor(tone.content)
-            labelView.textSize = 13f
+            labelView.textSize = 12f
             labelView.gravity = Gravity.CENTER
             labelView.maxLines = 1
-            addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(5f).toInt() })
+            addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3f).toInt() })
 
             set(icon, label)
         }
@@ -823,12 +1063,12 @@ class CaptureOverlayView(
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            setPadding(dp(14f).toInt(), 0, dp(16f).toInt(), 0)
-            addView(iconView, LayoutParams(dp(18f).toInt(), dp(18f).toInt()))
+            setPadding(dp(11f).toInt(), 0, dp(13f).toInt(), 0)
+            addView(iconView, LayoutParams(dp(16f).toInt(), dp(16f).toInt()))
             labelView.flex(DesignLanguages.default.type.labelLarge)
-            labelView.textSize = 13f
+            labelView.textSize = 12.5f
             labelView.maxLines = 1
-            addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8f).toInt() })
+            addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6f).toInt() })
         }
 
         fun show(icon: Int, text: String, active: Boolean) {
@@ -882,13 +1122,14 @@ class CaptureOverlayView(
 
     private companion object {
         const val DELETE_DP = 44f
-        const val TILE_DP = 76f
+        const val TILE_DP = 60f
         const val TOP_MARGIN_DP = 56f
-        const val CONTROLS_RESERVE_DP = 228f // tiles, status chip, option chips and margins
-        const val CHIP_DP = 40f
+        const val BOTTOM_DP = 16f
+        const val CONTROLS_RESERVE_DP = 172f // tiles, status chip, option chips and margins
+        const val CHIP_DP = 34f
         const val EVENT_TOP_DP = 12f
         const val EVENT_SHOWN_MS = 7_000L
-        const val MAX_SCALE = 0.66f
+        const val MAX_SCALE = 0.76f
         const val SCRIM_ALPHA_WAITING = 0.25f
         const val SCRIM_ALPHA_FINAL = 1f // opaque: the real screen must not show behind the thumbnail
         const val SCRIM_ALPHA_MESSAGE = 0.72f

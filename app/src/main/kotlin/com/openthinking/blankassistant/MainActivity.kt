@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import com.openthinking.blankassistant.storage.AppSettings
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
@@ -140,6 +141,7 @@ private fun SettingsScreen(
     var rescanned by remember { mutableStateOf(false) }
     var groupByApp by remember { mutableStateOf(AppSettings.groupByApp(context)) }
     var hideStatusBar by remember { mutableStateOf(AppSettings.hideStatusBar(context)) }
+    var cropOutline by remember { mutableStateOf(AppSettings.cropOutline(context)) }
     var transcribe by remember { mutableStateOf(prefs.getBoolean(Transcriber.PREF_KEY, true)) }
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -242,6 +244,14 @@ private fun SettingsScreen(
                             "Saved screenshots are cut below the clock and battery.",
                             onClick = { hideStatusBar = !hideStatusBar; prefs.edit().putBoolean(AppSettings.HIDE_STATUS_BAR, hideStatusBar).apply() },
                             trailing = { Switch(checked = hideStatusBar, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            Icons.Rounded.Crop, "Crop outline",
+                            "Crop handles show on the screenshot as soon as you take it. The delete button moves to the top-right corner of the screen.",
+                            onClick = { cropOutline = !cropOutline; prefs.edit().putBoolean(AppSettings.CROP_OUTLINE, cropOutline).apply() },
+                            trailing = { Switch(checked = cropOutline, onCheckedChange = null) },
                         )
                     },
                 )
