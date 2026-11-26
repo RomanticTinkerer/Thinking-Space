@@ -1,5 +1,6 @@
 package com.openthinking.blankassistant.editor
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -82,8 +83,13 @@ class EditorActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
+    /** Saved, cancelled or backed out: when opened from the capture screen, it comes back with the result. */
+    override fun finish() {
+        super.finish()
+        val uri = intent?.data
+        if (uri != null && intent.getBooleanExtra(EXTRA_BACK_TO_CAPTURE, false)) {
+            sendBroadcast(Intent(ACTION_DONE).setPackage(packageName).setData(uri))
+        }
     }
 
     private fun write(uri: Uri, bitmap: Bitmap): Boolean = runCatching {
@@ -105,7 +111,10 @@ class EditorActivity : ComponentActivity() {
         contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
     }.getOrNull()
 
-    private companion object {
-        const val MAX_DIMENSION = 4096
+    companion object {
+        /** Boolean extra: say [ACTION_DONE] when finished, so the capture screen can reopen on the edited screenshot. */
+        const val EXTRA_BACK_TO_CAPTURE = "com.openthinking.blankassistant.editor.BACK_TO_CAPTURE"
+        const val ACTION_DONE = "com.openthinking.blankassistant.editor.DONE"
+        private const val MAX_DIMENSION = 4096
     }
 }
