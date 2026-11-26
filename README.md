@@ -6,11 +6,13 @@ Essential Space turns a button press into a memory: a screenshot, a voice note, 
 
 ## How it works
 
-Make it your default assistant, then hold the power button (or whatever gesture your phone uses for the assistant). The screen is captured and shown in a frame with three actions:
+Make it your default assistant, then hold the power button (or whatever gesture your phone uses for the assistant). The screen is captured and shown in a frame with crop handles already on it, like Essential Space, so you can drag them to trim it before saving (you can turn this off in Settings under "Crop outline"). Small chips let you pin it, set a reminder, add a text note, share it or copy its text. Below them are three actions:
 
 - **Edit**: built on [ReFra](https://github.com/IacobIonut01/ReFra)'s editor. Adjust sliders (brightness, contrast, warmth, highlights and more), 21 filters with an intensity slider, markup (pen, highlighter, blur, mosaic, text) and crop. The Smart tab runs AI models on your phone: tap a subject to cut it out or blur the background, or blur every face in one go.
 - **Record**: attach a voice note. Stop, or reset to try again, with a live level meter.
 - **Save**: store it. Nothing is written until you save, and the trash icon discards the capture.
+
+When you finish editing, you land back on the capture screen with the edited screenshot, so you can still add a voice note or a text note before you leave.
 
 Besides the assistant, you can share text, links, images or audio to Thinking Space from any app, write a note with the New note button on the home screen, or record a voice memo (mic button, launcher long-press shortcut, or the Voice memo Quick Settings tile). These land in the same album as small cards.
 
@@ -49,3 +51,7 @@ The internal package is still `com.openthinking.blankassistant`. It was kept on 
 ## Credits
 
 Recording engine from [Dimowner/AudioRecorder](https://github.com/Dimowner/AudioRecorder) and the editor and cropper from [ReFra](https://github.com/IacobIonut01/ReFra), both Apache-2.0. See `THIRD_PARTY_NOTICES.md`.
+
+## How it's made
+
+I write long, detailed prompts describing what to build, Claude writes most of the code from them, and I review, test and ship it.
