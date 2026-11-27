@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
@@ -335,8 +338,35 @@ private fun SettingsScreen(
     var groupByApp by remember { mutableStateOf(AppSettings.groupByApp(context)) }
     var hideStatusBar by remember { mutableStateOf(AppSettings.hideStatusBar(context)) }
     var cropOutline by remember { mutableStateOf(AppSettings.cropOutline(context)) }
+    var calendarNotes by remember { mutableStateOf(AppSettings.calendarNotes(context)) }
+    var rememberedCalendarId by remember { mutableStateOf(AppSettings.calendarId(context)) }
     var transcribe by remember { mutableStateOf(prefs.getBoolean(Transcriber.PREF_KEY, true)) }
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+        "Not chosen yet"
+    } else if (rememberedCalendarId == -1L) {
+        "Ask next time"
+    } else {
+        val info = remember(rememberedCalendarId) {
+            runCatching {
+                context.contentResolver.query(
+                    CalendarContract.Calendars.CONTENT_URI,
+                    arrayOf(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.ACCOUNT_NAME),
+                    "${CalendarContract.Calendars._ID} = ?",
+                    arrayOf(rememberedCalendarId.toString()),
+                    null,
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val name = c.getString(0).orEmpty()
+                        val account = c.getString(1).orEmpty()
+                        if (account.isNotEmpty()) "$name ($account)" else name
+                    } else null
+                }
+            }.getOrNull()
+        }
+        info ?: "Ask next time"
+    }
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -480,6 +510,34 @@ private fun SettingsScreen(
                             if (rescanned) "Done. Open the gallery and it starts reading." else "Clears the saved text. Every screenshot is read again when you open the gallery.",
                             onClick = { onRescan(); rescanned = true },
                             trailing = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                        )
+                    },
+                )
+            }
+            item {
+                Section(
+                    "Calendar",
+                    {
+                        SettingRow(
+                            Icons.Rounded.EventNote, "Calendar text",
+                            "Copy the screenshot's text into calendar events",
+                            onClick = {
+                                calendarNotes = !calendarNotes
+                                AppSettings.setCalendarNotes(context, calendarNotes)
+                            },
+                            trailing = { Switch(checked = calendarNotes, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            Icons.Rounded.Event, "Calendar",
+                            calendarSummary,
+                            onClick = if (rememberedCalendarId != -1L) {
+                                {
+                                    rememberedCalendarId = -1L
+                                    AppSettings.setCalendarId(context, -1L)
+                                }
+                            } else null,
                         )
                     },
                 )

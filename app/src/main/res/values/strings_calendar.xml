@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="msg_events_added">
+        <item quantity="one">Added %d event</item>
+        <item quantity="other">Added %d events</item>
+    </plurals>
+</resources>

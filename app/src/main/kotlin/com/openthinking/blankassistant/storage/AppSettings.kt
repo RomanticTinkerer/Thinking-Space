@@ -9,6 +9,8 @@ object AppSettings {
     const val HIDE_STATUS_BAR = "hide_status_bar"
     const val LAYOUT = "gallery_layout"
     const val CROP_OUTLINE = "crop_outline"
+    const val CALENDAR_ID = "calendar_id"
+    const val CALENDAR_NOTES = "calendar_notes"
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
@@ -20,4 +22,12 @@ object AppSettings {
 
     /** The capture screen shows crop handles on the screenshot straight away. */
     fun cropOutline(context: Context) = prefs(context).getBoolean(CROP_OUTLINE, true)
+
+    /** The chosen calendar ID (-1 = not chosen yet). */
+    fun calendarId(context: Context): Long = prefs(context).getLong(CALENDAR_ID, -1L)
+    fun setCalendarId(context: Context, id: Long) = prefs(context).edit().putLong(CALENDAR_ID, id).apply()
+
+    /** Copy screenshot text into calendar events. Off by default for privacy. */
+    fun calendarNotes(context: Context): Boolean = prefs(context).getBoolean(CALENDAR_NOTES, false)
+    fun setCalendarNotes(context: Context, enabled: Boolean) = prefs(context).edit().putBoolean(CALENDAR_NOTES, enabled).apply()
 }
