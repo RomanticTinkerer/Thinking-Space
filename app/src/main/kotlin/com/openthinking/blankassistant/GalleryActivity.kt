@@ -349,7 +349,7 @@ class GalleryActivity : ComponentActivity() {
         runOnUiThread { unscanned = todo.size }
         ocrIo.execute {
             try {
-                Processor.readText(this, todo, wait = true, stop = { isDestroyed }) { shot, text, left ->
+                Processor.readText(this, todo, wait = false, stop = { isDestroyed }) { shot, text, left ->
                     runOnUiThread {
                         if (text != null) shots = shots?.map { if (it.baseName == shot.baseName) it.copy(ocrText = text).withTodos() else it }
                         unscanned = left
@@ -374,7 +374,7 @@ class GalleryActivity : ComponentActivity() {
         runOnUiThread { untranscribed = todo.size }
         asrIo.execute {
             try {
-                Processor.transcribe(this, todo, wait = true, stop = { isDestroyed }) { shot, text, left ->
+                Processor.transcribe(this, todo, wait = false, stop = { isDestroyed }) { shot, text, left ->
                     runOnUiThread {
                         if (text != null) shots = shots?.map { if (it.baseName == shot.baseName) it.copy(transcript = text).withTodos() else it }
                         untranscribed = left

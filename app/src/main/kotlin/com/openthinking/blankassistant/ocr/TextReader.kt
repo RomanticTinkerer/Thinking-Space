@@ -36,6 +36,9 @@ class TextReader(context: Context) : Closeable {
      * Recognised text, or "" when there is none or the engine could not run. Paragraphs are
      * separated by a blank line, lines inside a paragraph by a line break.
      */
+    /** False when the models failed to load; [read] then gives "" for everything. */
+    val loaded get() = models != null
+
     fun read(bitmap: Bitmap): String {
         val m = models ?: return ""
         return try {

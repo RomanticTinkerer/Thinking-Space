@@ -274,81 +274,87 @@ object Backup {
         onProgress: (String) -> Unit = {},
     ): Result<RestoreReport> = runCatching {
         exclusive {
-            onProgress("Opening backup...")
-            val inStream = context.contentResolver.openInputStream(inputUri) ?: throw IOException("Could not open backup file")
-
-            var restoredCount = 0
-            var skippedCount = 0
-            // Snapshots from before the restore. Only these count as already present.
-            val existing = CaptureStore.existingImages(context)
-            val notesBefore = CaptureStore.noteBaseNames(context)
-            // Backup base name -> local base name, only for images that made it in (or were already here).
-            val baseRemap = mutableMapOf<String, String>()
-            var metaJson: String? = null
-
+            com.openthinking.blankassistant.work.ProcessJob.paused = true
             try {
-                ZipInputStream(BufferedInputStream(BackupCrypto.decrypting(inStream, password))).use { zip ->
-                    var entry = zip.nextEntry
-                    while (entry != null) {
-                        val name = entry.name
-                        when {
-                            name == "meta.json" -> {
-                                onProgress("Reading metadata...")
-                                metaJson = zip.readBytes().toString(Charsets.UTF_8)
-                            }
-                            name.startsWith("images/") && name.endsWith(".png") && name.count { it == '/' } == 1 -> {
-                                val fileName = name.removePrefix("images/")
-                                val oldBase = fileName.removeSuffix(".png")
-                                withTemp(context, zip) { temp ->
-                                    val local = existing[fileName]
-                                    if (local != null && sameContent(context, temp, local.first, local.second)) {
-                                        skippedCount++
-                                        baseRemap[oldBase] = oldBase
-                                        onProgress("Skipping $fileName (already present)...")
-                                    } else {
-                                        onProgress("Restoring $fileName...")
-                                        val saved = CaptureStore.saveScreenshotFile(context, temp, oldBase)
-                                        if (saved != null) {
-                                            baseRemap[oldBase] = saved.second
-                                            restoredCount++
-                                        } else {
-                                            Timber.w("Could not restore $fileName")
-                                        }
-                                    }
+                onProgress("Opening backup...")
+                val inStream = context.contentResolver.openInputStream(inputUri) ?: throw IOException("Could not open backup file")
+
+                var restoredCount = 0
+                var skippedCount = 0
+                // Snapshots from before the restore. Only these count as already present.
+                val existing = CaptureStore.existingImages(context)
+                val notesBefore = CaptureStore.noteBaseNames(context)
+                // Backup base name -> local base name, only for images that made it in (or were already here).
+                val baseRemap = mutableMapOf<String, String>()
+                var metaJson: String? = null
+
+                try {
+                    ZipInputStream(BufferedInputStream(BackupCrypto.decrypting(inStream, password))).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            val name = entry.name
+                            when {
+                                name == "meta.json" -> {
+                                    onProgress("Reading metadata...")
+                                    metaJson = zip.readBytes().toString(Charsets.UTF_8)
                                 }
-                            }
-                            name.startsWith("notes/") && name.endsWith("_Note.m4a") -> {
-                                val oldBase = name.removePrefix("notes/").removeSuffix("_Note.m4a")
-                                val target = baseRemap[oldBase]
-                                // Notes follow their image in the zip, so a missing remap means the image failed.
-                                if (target != null && target !in notesBefore) {
-                                    onProgress("Restoring voice note for $target...")
+                                name.startsWith("images/") && name.endsWith(".png") && name.count { it == '/' } == 1 -> {
+                                    val fileName = name.removePrefix("images/")
+                                    val oldBase = fileName.removeSuffix(".png")
                                     withTemp(context, zip) { temp ->
-                                        if (CaptureStore.saveVoiceNote(context, temp, target) == null) {
-                                            Timber.w("Could not restore note for $target")
+                                        val local = existing[fileName]
+                                        if (local != null && sameContent(context, temp, local.first, local.second)) {
+                                            skippedCount++
+                                            baseRemap[oldBase] = oldBase
+                                            onProgress("Skipping $fileName (already present)...")
+                                        } else {
+                                            onProgress("Restoring $fileName...")
+                                            val saved = CaptureStore.saveScreenshotFile(context, temp, oldBase)
+                                            if (saved != null) {
+                                                baseRemap[oldBase] = saved.second
+                                                restoredCount++
+                                            } else {
+                                                Timber.w("Could not restore $fileName")
+                                            }
+                                        }
+                                    }
+                                }
+                                name.startsWith("notes/") && name.endsWith("_Note.m4a") -> {
+                                    val oldBase = name.removePrefix("notes/").removeSuffix("_Note.m4a")
+                                    val target = baseRemap[oldBase]
+                                    // Notes follow their image in the zip, so a missing remap means the image failed.
+                                    if (target != null && target !in notesBefore) {
+                                        onProgress("Restoring voice note for $target...")
+                                        withTemp(context, zip) { temp ->
+                                            if (CaptureStore.saveVoiceNote(context, temp, target) == null) {
+                                                Timber.w("Could not restore note for $target")
+                                            }
                                         }
                                     }
                                 }
                             }
+                            zip.closeEntry()
+                            entry = zip.nextEntry
                         }
-                        zip.closeEntry()
-                        entry = zip.nextEntry
                     }
+                } catch (e: ZipException) {
+                    throw BackupException(BackupCrypto.BAD, e)
                 }
-            } catch (e: ZipException) {
-                throw BackupException(BackupCrypto.BAD, e)
+
+                metaJson?.let {
+                    onProgress("Applying metadata...")
+                    restoreMeta(context, it, baseRemap)
+                }
+
+                onProgress("Rearming reminders...")
+                runCatching { com.openthinking.blankassistant.reminder.Reminders.rearm(context) }
+                    .onFailure { Timber.e(it, "Could not rearm reminders") }
+
+                RestoreReport(restored = restoredCount, skipped = skippedCount)
+            } finally {
+                com.openthinking.blankassistant.work.ProcessJob.paused = false
+                runCatching { com.openthinking.blankassistant.work.ProcessJob.schedule(context) } // whatever the backup had no text for
             }
-
-            metaJson?.let {
-                onProgress("Applying metadata...")
-                restoreMeta(context, it, baseRemap)
-            }
-
-            onProgress("Rearming reminders...")
-            runCatching { com.openthinking.blankassistant.reminder.Reminders.rearm(context) }
-                .onFailure { Timber.e(it, "Could not rearm reminders") }
-
-            RestoreReport(restored = restoredCount, skipped = skippedCount)
         }
     }
 

@@ -53,8 +53,12 @@ class ProcessJob : JobService() {
         // Long enough for the capture session to store the text it already read.
         private const val DELAY_MS = 5_000L
 
+        /** True while a backup restore runs: its files already have their text in the backup, applied at the end. */
+        @Volatile var paused = false
+
         /** Runs the job a few seconds from now. Scheduling again replaces the pending one, so many saves make one run. */
         fun schedule(context: Context) {
+            if (paused) return
             val job = JobInfo.Builder(JOB_ID, ComponentName(context, ProcessJob::class.java))
                 .setMinimumLatency(DELAY_MS)
                 .build()

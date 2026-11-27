@@ -289,7 +289,7 @@ object CaptureStore {
     ): Uri? {
         val resolver = context.contentResolver
         val uri = resolver.insert(collection, values) ?: return null
-        return try {
+        val saved = try {
             val out = resolver.openOutputStream(uri) ?: throw IOException("No output stream for $uri")
             out.use(write)
             resolver.update(
@@ -298,7 +298,6 @@ object CaptureStore {
                 null,
                 null,
             )
-            ProcessJob.schedule(context) // reads its text or voice note a few seconds from now
             uri
         } catch (e: IOException) {
             Timber.e(e, "Failed to write $uri")
@@ -309,5 +308,8 @@ object CaptureStore {
             resolver.delete(uri, null, null)
             null
         }
+        // Outside the try: a JobScheduler error must never delete the file that was just saved.
+        if (saved != null) runCatching { ProcessJob.schedule(context) } // reads its text or voice note a few seconds from now
+        return saved
     }
 }

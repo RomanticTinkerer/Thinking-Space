@@ -29,7 +29,7 @@ object Processor {
         step: (Shot, String?, Int) -> Unit = { _, _, _ -> },
     ): Boolean {
         val meta = MemoryMeta(context)
-        return drain(ocrLane, wait, list, stop, step, { meta.ocr(it.baseName) }, { TextReader(context) }) { reader, shot ->
+        return drain(ocrLane, wait, list, stop, step, { meta.ocr(it.baseName) }, { TextReader(context).takeIf { it.loaded } }) { reader, shot ->
             // A screenshot we could not decode stays unscanned and is retried next time.
             TextReader.decode(context, shot.uri)?.let { bitmap ->
                 reader.read(bitmap).also {
