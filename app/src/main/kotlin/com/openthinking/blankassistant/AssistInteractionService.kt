@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
+import android.service.voice.VoiceInteractionSession
+import androidx.core.content.ContextCompat
 import com.openthinking.blankassistant.editor.EditorActivity
 
 /**
@@ -15,9 +17,9 @@ import com.openthinking.blankassistant.editor.EditorActivity
  * Settings > Apps > Default apps > Digital assistant app.
  *
  * The power-button / gesture invocation is routed by the system straight to
- * [AssistSessionService]. The one job here: when the editor (opened from the
- * capture screen) is done, show the capture screen again on the edited
- * screenshot, so a voice or text note can still be added.
+ * [AssistSessionService]. The jobs here:
+ * 1. When the editor is done, show the capture screen on the edited screenshot.
+ * 2. Handle in-app "Try a capture" broadcast by showing the assist session with screenshot.
  */
 class AssistInteractionService : VoiceInteractionService() {
 
@@ -29,13 +31,28 @@ class AssistInteractionService : VoiceInteractionService() {
         }
     }
 
+    private val tryCapture = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            showSession(
+                Bundle(),
+                VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
+            )
+        }
+    }
+
     override fun onReady() {
         super.onReady()
-        registerReceiver(editorDone, IntentFilter(EditorActivity.ACTION_DONE), RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, editorDone, IntentFilter(EditorActivity.ACTION_DONE), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, tryCapture, IntentFilter(ACTION_TRY_CAPTURE), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onShutdown() {
         runCatching { unregisterReceiver(editorDone) }
+        runCatching { unregisterReceiver(tryCapture) }
         super.onShutdown()
+    }
+
+    companion object {
+        const val ACTION_TRY_CAPTURE = "com.openthinking.blankassistant.TRY_CAPTURE"
     }
 }
