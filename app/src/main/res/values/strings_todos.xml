@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="todo_found_in_screenshot">Found in the screenshot</string>
+    <string name="todo_action_add">Add</string>
+    <string name="todo_action_dismiss">Not a to-do</string>
+</resources>

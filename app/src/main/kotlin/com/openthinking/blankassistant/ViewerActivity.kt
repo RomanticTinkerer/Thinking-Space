@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -120,6 +121,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.produceState
 import com.openthinking.blankassistant.text.TextAction
 import com.openthinking.blankassistant.text.TextActions
@@ -167,6 +169,8 @@ class ViewerActivity : ComponentActivity() {
     private var transcript by mutableStateOf<String?>(null) // null = not written out yet
     private var transcribing by mutableStateOf(false)
     private var doneTodos by mutableStateOf(emptySet<String>())
+    private var keptTodos by mutableStateOf(emptySet<String>())
+    private var dismissedTodos by mutableStateOf(emptySet<String>())
     private val asrIo = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -193,6 +197,30 @@ class ViewerActivity : ComponentActivity() {
                     onTodo = { item, done ->
                         if (base.isNotEmpty()) meta.setTodoDone(base, item, done)
                         doneTodos = if (done) doneTodos + item else doneTodos - item
+                    },
+                    keptTodos = keptTodos,
+                    dismissedTodos = dismissedTodos,
+                    onTodoState = { item, state ->
+                        if (base.isNotEmpty()) {
+                            meta.setTodoState(base, item, state)
+                            keptTodos = meta.keptTodos(base)
+                            dismissedTodos = meta.dismissedTodos(base)
+                        } else {
+                            when (state) {
+                                MemoryMeta.STATE_KEPT -> {
+                                    keptTodos = keptTodos + item
+                                    dismissedTodos = dismissedTodos - item
+                                }
+                                MemoryMeta.STATE_DISMISSED -> {
+                                    dismissedTodos = dismissedTodos + item
+                                    keptTodos = keptTodos - item
+                                }
+                                else -> {
+                                    keptTodos = keptTodos - item
+                                    dismissedTodos = dismissedTodos - item
+                                }
+                            }
+                        }
                     },
                     onReadText = ::readText,
                     onBack = ::finish,
@@ -243,6 +271,8 @@ class ViewerActivity : ComponentActivity() {
                 ocrText = meta.ocr(name)
                 transcript = meta.transcript(name)
                 doneTodos = meta.doneTodos(name)
+                keptTodos = meta.keptTodos(name)
+                dismissedTodos = meta.dismissedTodos(name)
                 if (found != player.loaded) player.load(found)
             }
         }
@@ -380,6 +410,9 @@ private fun ViewerScreen(
     onTranscribe: () -> Unit,
     doneTodos: Set<String>,
     onTodo: (String, Boolean) -> Unit,
+    keptTodos: Set<String>,
+    dismissedTodos: Set<String>,
+    onTodoState: (String, Int?) -> Unit,
     onReadText: (force: Boolean) -> Unit,
     onBack: () -> Unit,
     onCaption: (String) -> Unit,
@@ -495,11 +528,18 @@ private fun ViewerScreen(
                     }
                 }
                 // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
-                val todos = remember(caption, ocrText, transcript) { Todos.parse(caption, ocrText.orEmpty(), transcript.orEmpty()) }
-                if (todos.isNotEmpty()) {
+                val split = remember(caption, ocrText, transcript) {
+                    Todos.split(listOf(caption, transcript.orEmpty()), ocrText.orEmpty())
+                }
+                val checklistItems = remember(split.direct, keptTodos) { (split.direct + keptTodos).distinct() }
+                val suggestedItems = remember(split.suggested, dismissedTodos, keptTodos) {
+                    val hidden = (dismissedTodos + keptTodos).map { it.lowercase() }.toSet()
+                    split.suggested.filter { it.lowercase() !in hidden }
+                }
+                if (checklistItems.isNotEmpty() || suggestedItems.isNotEmpty()) {
                     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.heightIn(max = 168.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
-                            todos.forEach { item ->
+                        Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
+                            checklistItems.forEach { item ->
                                 val done = item in doneTodos
                                 Row(Modifier.fillMaxWidth().clickable { onTodo(item, !done) }, verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(checked = done, onCheckedChange = { onTodo(item, it) })
@@ -508,6 +548,42 @@ private fun ViewerScreen(
                                         textDecoration = if (done) TextDecoration.LineThrough else null,
                                         color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                                     )
+                                }
+                            }
+                            if (suggestedItems.isNotEmpty()) {
+                                if (checklistItems.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                Text(
+                                    stringResource(R.string.todo_found_in_screenshot),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 2.dp),
+                                )
+                                suggestedItems.forEach { item ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            item,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = { onTodoState(item, MemoryMeta.STATE_KEPT) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(stringResource(R.string.todo_action_add))
+                                        }
+                                        TextButton(
+                                            onClick = { onTodoState(item, MemoryMeta.STATE_DISMISSED) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(stringResource(R.string.todo_action_dismiss))
+                                        }
+                                    }
                                 }
                             }
                         }

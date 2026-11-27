@@ -10,6 +10,8 @@ data class MemoryRow(
     val app: String? = null,
     val transcript: String? = null,
     val done: Set<String> = emptySet(),
+    val kept: Set<String> = emptySet(),
+    val dismissed: Set<String> = emptySet(),
 )
 
 /**
@@ -33,6 +35,8 @@ object LegacyMeta {
                 "app" -> (v as? String)?.let { r.copy(app = it) }
                 "tr" -> (v as? String)?.let { r.copy(transcript = it) }
                 "done" -> (v as? Set<*>)?.let { s -> r.copy(done = s.filterIsInstance<String>().toSet()) }
+                "kept" -> (v as? Set<*>)?.let { s -> r.copy(kept = s.filterIsInstance<String>().toSet()) }
+                "dis" -> (v as? Set<*>)?.let { s -> r.copy(dismissed = s.filterIsInstance<String>().toSet()) }
                 else -> null
             } ?: continue
         }
@@ -51,6 +55,8 @@ object LegacyMeta {
             r.app?.let { map["app:$b"] = it }
             r.transcript?.let { map["tr:$b"] = it }
             if (r.done.isNotEmpty()) map["done:$b"] = r.done
+            if (r.kept.isNotEmpty()) map["kept:$b"] = r.kept
+            if (r.dismissed.isNotEmpty()) map["dis:$b"] = r.dismissed
         }
         return map
     }
@@ -66,6 +72,8 @@ object LegacyMeta {
             app = local.app?.takeIf { it.isNotEmpty() } ?: incoming.app,
             transcript = local.transcript ?: incoming.transcript,
             done = local.done + incoming.done,
+            kept = local.kept + (incoming.kept - local.dismissed), // what this phone decided wins
+            dismissed = local.dismissed + (incoming.dismissed - local.kept),
         )
     }
 }

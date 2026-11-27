@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** The SQLite file behind [MemoryMeta]. One helper per process. */
-class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 1) {
+class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 2) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -16,6 +16,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
                 "remind_at INTEGER NOT NULL DEFAULT 0, ocr TEXT, app TEXT, transcript TEXT)",
         )
         db.execSQL("CREATE TABLE todo_done(base TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(base, item))")
+        db.execSQL("CREATE TABLE todo_state(base TEXT NOT NULL, item TEXT NOT NULL, state INTEGER NOT NULL, PRIMARY KEY(base, item))")
         // One-time import of the old prefs. This runs inside the helper's create transaction, so a failure
         // rolls everything back and it simply runs again on the next open. The prefs file is left alone for one
         // release, but only as a frozen copy from upgrade time: later edits live here only.
@@ -23,7 +24,11 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         LegacyMeta.toRows(old).values.forEach { db.putRow(it) }
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("CREATE TABLE todo_state(base TEXT NOT NULL, item TEXT NOT NULL, state INTEGER NOT NULL, PRIMARY KEY(base, item))")
+        }
+    }
 
     companion object {
         private var helper: MemoryDb? = null
@@ -41,4 +46,6 @@ internal fun SQLiteDatabase.putRow(r: MemoryRow) {
         arrayOf<Any?>(r.base, r.caption, if (r.pinned) 1 else 0, r.remindAt, r.ocr, r.app, r.transcript),
     )
     r.done.forEach { execSQL("INSERT OR IGNORE INTO todo_done(base, item) VALUES(?,?)", arrayOf(r.base, it)) }
+    r.kept.forEach { execSQL("INSERT OR REPLACE INTO todo_state(base, item, state) VALUES(?,?,1)", arrayOf(r.base, it)) }
+    r.dismissed.forEach { execSQL("INSERT OR REPLACE INTO todo_state(base, item, state) VALUES(?,?,2)", arrayOf(r.base, it)) }
 }

@@ -16,6 +16,8 @@ class LegacyMetaTest {
         "app:Screenshot1" to "com.example.app",
         "tr:Screenshot1" to "",
         "done:Screenshot1" to setOf("buy milk", "call mum"),
+        "kept:Screenshot1" to setOf("check mail"),
+        "dis:Screenshot1" to setOf("not a task"),
         "ocr5:Screenshot2" to "",
         "ocr4:Screenshot3" to "only stale",
         "pin:Screenshot4" to "yes", // wrong type
@@ -38,6 +40,8 @@ class LegacyMetaTest {
                 app = "com.example.app",
                 transcript = "",
                 done = setOf("buy milk", "call mum"),
+                kept = setOf("check mail"),
+                dismissed = setOf("not a task"),
             ),
             rows["Screenshot1"],
         )
@@ -60,15 +64,17 @@ class LegacyMetaTest {
         val map = LegacyMeta.toMap(rows.values)
         assertFalse(map.keys.any { it.startsWith("ocr4:") })
         assertEquals("", map["ocr5:Screenshot2"])
+        assertEquals(setOf("check mail"), map["kept:Screenshot1"])
+        assertEquals(setOf("not a task"), map["dis:Screenshot1"])
         assertEquals(rows, LegacyMeta.toRows(map))
     }
 
     @Test
     fun mergeFillsOnlyMissing() {
-        val local = MemoryRow("S", caption = "mine", ocr = "", done = setOf("a"))
-        val backup = MemoryRow("S", caption = "theirs", pinned = true, remindAt = 5L, ocr = "text", app = "pkg", transcript = "hi", done = setOf("b"))
+        val local = MemoryRow("S", caption = "mine", ocr = "", done = setOf("a"), kept = setOf("k1"), dismissed = setOf("d1"))
+        val backup = MemoryRow("S", caption = "theirs", pinned = true, remindAt = 5L, ocr = "text", app = "pkg", transcript = "hi", done = setOf("b"), kept = setOf("k2"), dismissed = setOf("d2"))
         assertEquals(
-            MemoryRow("S", caption = "mine", pinned = true, remindAt = 5L, ocr = "", app = "pkg", transcript = "hi", done = setOf("a", "b")),
+            MemoryRow("S", caption = "mine", pinned = true, remindAt = 5L, ocr = "", app = "pkg", transcript = "hi", done = setOf("a", "b"), kept = setOf("k1", "k2"), dismissed = setOf("d1", "d2")),
             LegacyMeta.merge(local, backup),
         )
         assertEquals(backup, LegacyMeta.merge(null, backup))

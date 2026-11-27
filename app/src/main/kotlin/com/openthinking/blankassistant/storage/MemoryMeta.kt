@@ -65,11 +65,28 @@ class MemoryMeta(context: Context) {
         arrayOf(base, item),
     )
 
+    fun keptTodos(base: String): Set<String> = db.rawQuery("SELECT item FROM todo_state WHERE base=? AND state=1", arrayOf(base)).use { c ->
+        buildSet { while (c.moveToNext()) add(c.getString(0)) }
+    }
+
+    fun dismissedTodos(base: String): Set<String> = db.rawQuery("SELECT item FROM todo_state WHERE base=? AND state=2", arrayOf(base)).use { c ->
+        buildSet { while (c.moveToNext()) add(c.getString(0)) }
+    }
+
+    fun setTodoState(base: String, item: String, state: Int?) {
+        if (state == null) {
+            db.execSQL("DELETE FROM todo_state WHERE base=? AND item=?", arrayOf(base, item))
+        } else {
+            db.execSQL("INSERT OR REPLACE INTO todo_state(base, item, state) VALUES(?,?,?)", arrayOf<Any>(base, item, state))
+        }
+    }
+
     fun forget(base: String) {
         db.beginTransaction()
         try {
             db.execSQL("DELETE FROM memory WHERE base=?", arrayOf(base))
             db.execSQL("DELETE FROM todo_done WHERE base=?", arrayOf(base))
+            db.execSQL("DELETE FROM todo_state WHERE base=?", arrayOf(base))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -82,16 +99,48 @@ class MemoryMeta(context: Context) {
         db.rawQuery("SELECT base, item FROM todo_done", null).use { c ->
             while (c.moveToNext()) done.getOrPut(c.getString(0)) { mutableSetOf() }.add(c.getString(1))
         }
+        val kept = HashMap<String, MutableSet<String>>()
+        val dismissed = HashMap<String, MutableSet<String>>()
+        db.rawQuery("SELECT base, item, state FROM todo_state", null).use { c ->
+            while (c.moveToNext()) {
+                val b = c.getString(0)
+                val itm = c.getString(1)
+                when (c.getInt(2)) {
+                    STATE_KEPT -> kept.getOrPut(b) { mutableSetOf() }.add(itm)
+                    STATE_DISMISSED -> dismissed.getOrPut(b) { mutableSetOf() }.add(itm)
+                }
+            }
+        }
         val rows = HashMap<String, MemoryRow>()
         db.rawQuery("SELECT base, caption, pinned, remind_at, ocr, app, transcript FROM memory", null).use { c ->
             fun str(i: Int) = if (c.isNull(i)) null else c.getString(i)
             while (c.moveToNext()) {
                 val base = c.getString(0)
-                rows[base] = MemoryRow(base, str(1), c.getInt(2) != 0, c.getLong(3), str(4), str(5), str(6), done[base].orEmpty())
+                rows[base] = MemoryRow(
+                    base,
+                    str(1),
+                    c.getInt(2) != 0,
+                    c.getLong(3),
+                    str(4),
+                    str(5),
+                    str(6),
+                    done[base].orEmpty(),
+                    kept[base].orEmpty(),
+                    dismissed[base].orEmpty(),
+                )
             }
         }
-        // Ticks can exist without a memory row (ticking does not create one).
-        done.forEach { (base, items) -> rows.getOrPut(base) { MemoryRow(base, done = items) } }
+        // Ticks and to-do states can exist without a memory row (actions do not create one).
+        (done.keys + kept.keys + dismissed.keys).forEach { base ->
+            rows.getOrPut(base) {
+                MemoryRow(
+                    base = base,
+                    done = done[base].orEmpty(),
+                    kept = kept[base].orEmpty(),
+                    dismissed = dismissed[base].orEmpty(),
+                )
+            }
+        }
         return rows
     }
 
@@ -108,5 +157,10 @@ class MemoryMeta(context: Context) {
         } finally {
             db.endTransaction()
         }
+    }
+
+    companion object {
+        const val STATE_KEPT = 1
+        const val STATE_DISMISSED = 2
     }
 }
