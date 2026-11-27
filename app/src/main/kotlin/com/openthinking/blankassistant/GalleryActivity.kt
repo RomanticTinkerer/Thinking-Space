@@ -140,6 +140,7 @@ import com.openthinking.blankassistant.reminder.Reminders
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
+import com.openthinking.blankassistant.storage.MemoryRow
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.text.Todos
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -300,7 +301,7 @@ class GalleryActivity : ComponentActivity() {
 
     private fun reload() {
         if (isDestroyed) return // a reload queued before destroy must not touch the stopped executors
-        val meta = MemoryMeta(this)
+        val rows = MemoryMeta(this).all()
         val labels = HashMap<String, String>()
         fun label(pkg: String) = labels.getOrPut(pkg) {
             runCatching { packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString() }
@@ -308,15 +309,16 @@ class GalleryActivity : ComponentActivity() {
         }
         val list = CaptureStore.listShots(this) // newest first; pinned ones get their own tab, they do not jump to the top
             .map {
-                val app = meta.app(it.baseName)
+                val m = rows[it.baseName] ?: MemoryRow(it.baseName)
+                val app = m.app.orEmpty()
                 it.copy(
-                    caption = meta.caption(it.baseName),
-                    pinned = meta.pinned(it.baseName),
-                    ocrText = meta.ocr(it.baseName).orEmpty(),
-                    transcript = meta.transcript(it.baseName).orEmpty(),
+                    caption = m.caption.orEmpty(),
+                    pinned = m.pinned,
+                    ocrText = m.ocr.orEmpty(),
+                    transcript = m.transcript.orEmpty(),
                     app = app,
                     appLabel = if (app.isEmpty()) "" else label(app),
-                    doneTodos = meta.doneTodos(it.baseName),
+                    doneTodos = m.done,
                 ).withTodos()
             }
         runOnUiThread {

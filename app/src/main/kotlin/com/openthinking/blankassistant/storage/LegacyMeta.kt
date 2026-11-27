@@ -1,0 +1,71 @@
+package com.openthinking.blankassistant.storage
+
+/** Everything stored for one memory. null ocr/transcript = not done yet, "" = done and empty. */
+data class MemoryRow(
+    val base: String,
+    val caption: String? = null,
+    val pinned: Boolean = false,
+    val remindAt: Long = 0L,
+    val ocr: String? = null,
+    val app: String? = null,
+    val transcript: String? = null,
+    val done: Set<String> = emptySet(),
+)
+
+/**
+ * The old SharedPreferences layout ("<prefix>:<base>" keys), kept for the one-time import and for backups,
+ * whose JSON still uses these keys so old and new backups restore both ways.
+ */
+object LegacyMeta {
+    /** Turns prefs-style entries into rows. Unknown keys, wrong value types and OCR from older readers (not "ocr5:") are dropped. */
+    fun toRows(map: Map<String, *>): Map<String, MemoryRow> {
+        val rows = HashMap<String, MemoryRow>()
+        for ((key, v) in map) {
+            val colon = key.indexOf(':')
+            if (colon == -1) continue
+            val base = key.substring(colon + 1)
+            val r = rows[base] ?: MemoryRow(base)
+            rows[base] = when (key.substring(0, colon)) {
+                "cap" -> (v as? String)?.let { r.copy(caption = it) }
+                "pin" -> (v as? Boolean)?.let { r.copy(pinned = it) }
+                "rem" -> (v as? Number)?.let { r.copy(remindAt = it.toLong()) }
+                "ocr5" -> (v as? String)?.let { r.copy(ocr = it) }
+                "app" -> (v as? String)?.let { r.copy(app = it) }
+                "tr" -> (v as? String)?.let { r.copy(transcript = it) }
+                "done" -> (v as? Set<*>)?.let { s -> r.copy(done = s.filterIsInstance<String>().toSet()) }
+                else -> null
+            } ?: continue
+        }
+        return rows
+    }
+
+    /** Rows back to prefs-style entries, leaving out default values the way the old prefs did. */
+    fun toMap(rows: Collection<MemoryRow>): Map<String, Any> {
+        val map = HashMap<String, Any>()
+        for (r in rows) {
+            val b = r.base
+            r.caption?.takeIf { it.isNotBlank() }?.let { map["cap:$b"] = it }
+            if (r.pinned) map["pin:$b"] = true
+            if (r.remindAt > 0L) map["rem:$b"] = r.remindAt
+            r.ocr?.let { map["ocr5:$b"] = it }
+            r.app?.let { map["app:$b"] = it }
+            r.transcript?.let { map["tr:$b"] = it }
+            if (r.done.isNotEmpty()) map["done:$b"] = r.done
+        }
+        return map
+    }
+
+    /** Restore rule: local values win, the backup only fills what is missing here. Ticked to-dos are joined. */
+    fun merge(local: MemoryRow?, incoming: MemoryRow): MemoryRow {
+        if (local == null) return incoming
+        return local.copy(
+            caption = local.caption?.takeIf { it.isNotBlank() } ?: incoming.caption,
+            pinned = local.pinned || incoming.pinned,
+            remindAt = if (local.remindAt > 0L) local.remindAt else incoming.remindAt,
+            ocr = local.ocr ?: incoming.ocr,
+            app = local.app?.takeIf { it.isNotEmpty() } ?: incoming.app,
+            transcript = local.transcript ?: incoming.transcript,
+            done = local.done + incoming.done,
+        )
+    }
+}

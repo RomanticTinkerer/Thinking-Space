@@ -111,7 +111,7 @@ object CaptureStore {
 
     /** Saves a typed or shared note or link as a text card; the raw text becomes its caption. */
     fun saveText(context: Context, text: String): Uri? {
-        val clean = text.trim()
+        val clean = text.trim().take(100_000) // keeps one database row well under Android's 2 MB cursor limit
         if (clean.isEmpty()) return null
         val (uri, base) = saveScreenshot(context, CardRenderer.text(context, clean)) ?: return null
         MemoryMeta(context).apply {

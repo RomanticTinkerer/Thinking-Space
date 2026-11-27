@@ -403,7 +403,7 @@ object Backup {
 
         return JSONObject()
             .put("version", 1)
-            .put("memory_meta", mapToJson(context.getSharedPreferences("memory_meta", Context.MODE_PRIVATE).all))
+            .put("memory_meta", mapToJson(MemoryMeta(context).exportLegacyMap()))
             .put("app", mapToJson(AppSettings.prefs(context).all))
             .toString()
     }
@@ -412,21 +412,23 @@ object Backup {
         val root = JSONObject(metaJson)
 
         root.optJSONObject("memory_meta")?.let { obj ->
-            val prefs = context.getSharedPreferences("memory_meta", Context.MODE_PRIVATE)
-            val editor = prefs.edit()
+            // Backups keep the old "<prefix>:<base>" prefs keys. Decode them, then merge into the db.
+            val legacy = HashMap<String, Any?>()
             for (rawKey in obj.keys()) {
                 val entry = obj.optJSONObject(rawKey) ?: continue
                 val colon = rawKey.indexOf(':')
-                val key = if (colon == -1) {
-                    rawKey
-                } else {
-                    // Only metadata for memories that are actually here now.
-                    val base = baseRemap[rawKey.substring(colon + 1)] ?: continue
-                    rawKey.substring(0, colon + 1) + base
+                if (colon == -1) continue
+                // Only metadata for memories that are actually here now.
+                val base = baseRemap[rawKey.substring(colon + 1)] ?: continue
+                legacy[rawKey.substring(0, colon + 1) + base] = when (entry.optString("t")) {
+                    "boolean" -> entry.optBoolean("v")
+                    "long" -> entry.optLong("v")
+                    "string" -> entry.optString("v")
+                    "string_set" -> entry.optJSONArray("v")?.let { arr -> (0 until arr.length()).mapTo(mutableSetOf()) { arr.getString(it) } }
+                    else -> continue
                 }
-                mergePrefEntry(prefs, editor, key, entry)
             }
-            editor.apply()
+            MemoryMeta(context).mergeLegacy(legacy)
         }
 
         root.optJSONObject("app")?.let { obj ->
