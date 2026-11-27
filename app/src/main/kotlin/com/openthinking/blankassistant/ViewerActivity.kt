@@ -119,6 +119,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.produceState
+import com.openthinking.blankassistant.text.TextAction
+import com.openthinking.blankassistant.text.TextActions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.openthinking.blankassistant.audio.NotePlayer
@@ -381,6 +387,9 @@ private fun ViewerScreen(
     var zoom by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val events = remember(ocrText) { ocrText?.let(EventParser::parse).orEmpty() }
+    val actions by produceState(emptyList<TextAction>(), ocrText) {
+        value = withContext(Dispatchers.Default) { ocrText?.let { TextActions.find(context, it) }.orEmpty() }
+    }
     var promptShown by remember { mutableStateOf(false) }
     LaunchedEffect(events.isNotEmpty()) { if (events.isNotEmpty()) promptShown = true }
     Scaffold(
@@ -452,6 +461,25 @@ private fun ViewerScreen(
                             onClick = { promptShown = true },
                             leadingIcon = { Icon(Icons.Rounded.Event, contentDescription = null) },
                             label = { Text("Event found") },
+                        )
+                    }
+                    actions.forEach { action ->
+                        AssistChip(
+                            onClick = {
+                                val intent = action.intent()
+                                if (intent == null) {
+                                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", action.value))
+                                    Toast.makeText(context, R.string.msg_code_copied, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (e: ActivityNotFoundException) {
+                                        Toast.makeText(context, R.string.msg_no_app, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            leadingIcon = { Icon(painterResource(action.kind.icon), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            label = { Text(action.label, maxLines = 1) },
                         )
                     }
                 }

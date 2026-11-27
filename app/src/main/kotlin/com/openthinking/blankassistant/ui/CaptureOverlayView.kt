@@ -42,6 +42,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.dot.gallery.R as EditorR
 import com.openthinking.blankassistant.R
+import com.openthinking.blankassistant.text.TextAction
 import java.util.Locale
 import kotlin.math.abs
 
@@ -76,6 +77,7 @@ class CaptureOverlayView(
         fun onCopyText()
         fun onCalendar()
         fun onEventRemind(on: Boolean)
+        fun onTextAction(action: TextAction)
     }
 
     enum class NoteState { NONE, RECORDING, RECORDED }
@@ -203,27 +205,26 @@ class CaptureOverlayView(
         refreshChips()
     }
 
+    private fun chipParams() = LinearLayout.LayoutParams(WRAP_CONTENT, dp(CHIP_DP).toInt()).apply {
+        marginStart = dp(3f).toInt()
+        marginEnd = dp(3f).toInt()
+    }
+
+    private val chipRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        for (chip in listOf(pinChip, remindChip, noteChip, shareChip, copyChip)) addView(chip, chipParams())
+    }
+
+    /** Links, numbers, codes... found in the text: added after the fixed chips once the text has been read. */
+    private val actionChips = mutableListOf<OptionChip>()
+
     /** Small pill-shaped options above the tiles. Scrolls sideways if a narrow screen cannot fit them all. */
     private val optionsRow = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
         isFillViewport = true
-        addView(
-            LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                for (chip in listOf(pinChip, remindChip, noteChip, shareChip, copyChip)) {
-                    addView(
-                        chip,
-                        LinearLayout.LayoutParams(WRAP_CONTENT, dp(CHIP_DP).toInt()).apply {
-                            marginStart = dp(3f).toInt()
-                            marginEnd = dp(3f).toInt()
-                        },
-                    )
-                }
-            },
-            LayoutParams(MATCH_PARENT, WRAP_CONTENT),
-        )
+        addView(chipRow, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     private val editButton = ActionButton(R.drawable.ic_edit, R.string.action_edit, c.primary).apply {
@@ -458,6 +459,7 @@ class CaptureOverlayView(
         }
         scrim.alpha = 0f
         cropView.visibility = GONE
+        setActions(emptyList())
         noteField.setText("")
         if (noteOpen) closeNote()
         setNoteState(NoteState.NONE)
@@ -754,6 +756,21 @@ class CaptureOverlayView(
         refreshChips()
     }
 
+    /** One chip per thing to act on in the text (open a link, call, pay, copy a code...). */
+    fun setActions(actions: List<TextAction>) {
+        actionChips.forEach(chipRow::removeView)
+        actionChips.clear()
+        for (action in actions) {
+            val chip = OptionChip().apply {
+                show(action.kind.icon, action.label, false)
+                isEnabled = !busy
+                setOnClickListener { listener.onTextAction(action) }
+            }
+            actionChips += chip
+            chipRow.addView(chip, chipParams())
+        }
+    }
+
     /** Where the crop handles are, as fractions of the screenshot; null when they are not shown. */
     fun cropRect(): RectF? = if (cropView.visibility == VISIBLE) RectF(cropView.rect) else null
 
@@ -811,7 +828,7 @@ class CaptureOverlayView(
         editButton.isEnabled = !busy
         recordButton.isEnabled = !busy
         saveButton.isEnabled = !busy
-        for (chip in listOf(pinChip, remindChip, noteChip, shareChip)) chip.isEnabled = !busy
+        for (chip in listOf(pinChip, remindChip, noteChip, shareChip) + actionChips) chip.isEnabled = !busy
         noteField.isEnabled = !busy
         for (button in listOf(eventCalendar, eventRemind, eventClose)) button.isEnabled = !busy
         copyChip.isEnabled = textReady && !busy

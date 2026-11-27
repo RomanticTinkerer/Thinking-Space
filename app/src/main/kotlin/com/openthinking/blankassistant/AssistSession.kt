@@ -35,6 +35,8 @@ import com.openthinking.blankassistant.reminder.Reminders
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.MemoryMeta
+import com.openthinking.blankassistant.text.TextAction
+import com.openthinking.blankassistant.text.TextActions
 import com.openthinking.blankassistant.ui.CaptureOverlayView
 import com.openthinking.blankassistant.ui.CaptureOverlayView.NoteState
 import com.openthinking.blankassistant.ui.CaptureOverlayView.TextState
@@ -68,7 +70,7 @@ class AssistSession(sessionContext: Context) :
     CaptureOverlayView.Listener,
     VoiceNoteRecorder.Callbacks {
 
-    private enum class Pending { SAVE, EDIT, SHARE, CALENDAR }
+    private enum class Pending { SAVE, EDIT, SHARE, CALENDAR, ACTION }
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val overlay by lazy { CaptureOverlayView(context, this) }
@@ -95,6 +97,7 @@ class AssistSession(sessionContext: Context) :
     private var event: CalendarEvent? = null // the one "Remind me" is about: the first that is still ahead
     private var eventRemindAt = 0L
     private var sourceApp: String? = null // package of the app the screenshot was taken in
+    private var textAction: TextAction? = null // the chip tapped: opened once the screenshot is saved
     private var edited = false // back from the editor: the screenshot is already saved
 
     override fun onCreateContentView(): View = overlay
@@ -196,15 +199,18 @@ class AssistSession(sessionContext: Context) :
         ocrJob?.cancel()
         ocrJob = uiScope.launch {
             delay(OCR_DELAY_MS)
+            var actions = emptyList<TextAction>()
             val text = withContext(Dispatchers.Default) {
                 // The system may hand over a hardware bitmap, whose pixels cannot be read.
                 val readable = if (shot.config == Bitmap.Config.HARDWARE) shot.copy(Bitmap.Config.ARGB_8888, false) else shot
                 readable?.let { TextReader(context).use { reader -> reader.read(it) } }
+                    ?.also { actions = TextActions.find(context, it) }
             }
             if (text == null) { // could not even read the pixels; stays unknown, so the gallery scans it later
                 overlay.setTextState(TextState.NONE)
                 return@launch
             }
+            overlay.setActions(actions)
             ocrText = text
             events = EventParser.parse(text)
             event = events.firstOrNull { it.end >= System.currentTimeMillis() } ?: events.firstOrNull()
@@ -314,6 +320,17 @@ class AssistSession(sessionContext: Context) :
 
     override fun onEdit() = completeWith(Pending.EDIT)
 
+    /** A one-time code is just copied; anything else saves the screenshot, then opens the app that handles it. */
+    override fun onTextAction(action: TextAction) {
+        if (action.copies) {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", action.value))
+            toast(R.string.msg_code_copied)
+            return
+        }
+        textAction = action
+        completeWith(Pending.ACTION)
+    }
+
     // --- VoiceNoteRecorder.Callbacks ---------------------------------------------------------
 
     override fun onProgress(durationMs: Long, amplitude: Int) {
@@ -421,6 +438,9 @@ class AssistSession(sessionContext: Context) :
                 Pending.EDIT -> openInEditor(imageUri)
                 Pending.SHARE -> share(imageUri)
                 Pending.CALENDAR -> openCalendar(events)
+                Pending.ACTION -> textAction?.intent()?.let { intent ->
+                    runCatching { startActivityFromSession(intent) }.onFailure { toast(R.string.msg_no_app) }
+                }
             }
             finish()
         }
@@ -528,6 +548,7 @@ class AssistSession(sessionContext: Context) :
         sourceApp = null
         pinned = false
         edited = false
+        textAction = null
     }
 
     /** Stops any recording and deletes the temporary note; safe to call repeatedly. */
