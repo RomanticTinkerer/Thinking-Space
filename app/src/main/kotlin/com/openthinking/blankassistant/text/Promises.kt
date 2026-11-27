@@ -5,7 +5,10 @@ package com.openthinking.blankassistant.text
  * who == null means "mine" (a to-do).
  * who = a name means "waiting on <name>".
  */
-data class Promise(val item: String, val who: String?)
+data class Promise(val item: String, val who: String?) {
+    /** How it is shown and ticked: the item for mine, "Sam: Send the form" for someone else's. */
+    val label: String get() = if (who == null) item else "$who: $item"
+}
 
 object Promises {
     private val I = RegexOption.IGNORE_CASE

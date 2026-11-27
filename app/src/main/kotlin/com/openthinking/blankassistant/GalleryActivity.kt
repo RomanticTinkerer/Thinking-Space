@@ -148,6 +148,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material3.Checkbox
+import androidx.compose.ui.res.stringResource
 import androidx.compose.material3.Surface
 import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.Dispatchers
@@ -232,6 +233,16 @@ class GalleryActivity : ComponentActivity() {
                         MemoryMeta(this).setTodoDone(shot.baseName, item, done)
                         shots = shots?.map {
                             if (it.baseName == shot.baseName) it.copy(doneTodos = if (done) it.doneTodos + item else it.doneTodos - item) else it
+                        }
+                    },
+                    onTodoState = { shot, item, state ->
+                        io.execute { MemoryMeta(this).setTodoState(shot.baseName, item, state) }
+                        shots = shots?.map {
+                            if (it.baseName != shot.baseName) it
+                            else it.copy(
+                                keptTodos = if (state == MemoryMeta.STATE_KEPT) it.keptTodos + item else it.keptTodos - item,
+                                dismissedTodos = if (state == MemoryMeta.STATE_DISMISSED) it.dismissedTodos + item else it.dismissedTodos - item,
+                            ).withTodos()
                         }
                     },
                 )
@@ -320,6 +331,8 @@ class GalleryActivity : ComponentActivity() {
                     app = app,
                     appLabel = if (app.isEmpty()) "" else label(app),
                     doneTodos = m.done,
+                    keptTodos = m.kept,
+                    dismissedTodos = m.dismissed,
                 ).withTodos()
             }
         runOnUiThread {
@@ -405,7 +418,16 @@ private const val EXTRA_NEW_NOTE = "new_note"
 /** Set by the viewer's Delete just before it opens the gallery, which then deletes it with Undo. */
 internal var deleteHandoff: Uri? = null
 
-private fun Shot.withTodos() = copy(todos = Todos.parse(caption, ocrText, transcript))
+/** Same split as the viewer: the user's own words are to-dos, screenshot-only ones wait as suggestions until added or hidden. */
+private fun Shot.withTodos(): Shot {
+    val split = Todos.split(listOf(caption, transcript), ocrText)
+    val hidden = (keptTodos + dismissedTodos).map { it.lowercase() }.toSet()
+    return copy(
+        todos = (split.direct + keptTodos).distinct(),
+        suggested = split.suggested.filter { it.lowercase() !in hidden },
+        waiting = split.waiting.map { it.label },
+    )
+}
 
 /** The two parts of the home screen, switched by the dock at the bottom. */
 private enum class Section { Memories, Todos }
@@ -447,6 +469,7 @@ private fun GalleryScreen(
     onSetDefault: () -> Unit,
     onSetup: () -> Unit,
     onTodo: (Shot, String, Boolean) -> Unit,
+    onTodoState: (Shot, String, Int?) -> Unit,
 ) {
     var section by rememberSaveable { mutableStateOf(Section.Memories) }
     val openTodos = shots.orEmpty().sumOf { s -> s.todos.count { it !in s.doneTodos } }
@@ -468,18 +491,23 @@ private fun GalleryScreen(
         )
         if (result == SnackbarResult.ActionPerformed) onUndoDelete() else onCommitDelete()
     }
-    // A ticked to-do sinks to the bottom, so offer a way back right away.
-    val onTickTodo: (Shot, String, Boolean) -> Unit = { shot, item, done ->
-        onTodo(shot, item, done)
+    // A ticked to-do sinks to the bottom and a suggestion leaves its list, so offer a way back right away.
+    fun offerUndo(message: String, undo: () -> Unit) {
         todoJob?.cancel()
         todoJob = scope.launch {
-            val result = snackbar.showSnackbar(
-                message = if (done) "Marked done" else "Marked not done",
-                actionLabel = "Undo",
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) onTodo(shot, item, !done)
+            val result = snackbar.showSnackbar(message = message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) undo()
         }
+    }
+    val onTickTodo: (Shot, String, Boolean) -> Unit = { shot, item, done ->
+        onTodo(shot, item, done)
+        offerUndo(if (done) "Marked done" else "Marked not done") { onTodo(shot, item, !done) }
+    }
+    val addedMsg = stringResource(R.string.dock_todo_added)
+    val hiddenMsg = stringResource(R.string.dock_todo_hidden)
+    val onSuggestion: (Shot, String, Int) -> Unit = { shot, item, state ->
+        onTodoState(shot, item, state)
+        offerUndo(if (state == MemoryMeta.STATE_KEPT) addedMsg else hiddenMsg) { onTodoState(shot, item, null) }
     }
     val tabs = remember(shots, groupByApp) {
         buildList {
@@ -597,7 +625,7 @@ private fun GalleryScreen(
     ) { padding ->
         when {
             shots == null -> Unit
-            section == Section.Todos -> TodoList(shots, loadThumb, padding, onOpen, onTickTodo)
+            section == Section.Todos -> TodoList(shots, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
             shots.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
@@ -800,6 +828,7 @@ private fun TodoList(
     padding: PaddingValues,
     onOpen: (Shot) -> Unit,
     onTodo: (Shot, String, Boolean) -> Unit,
+    onSuggestion: (Shot, String, Int) -> Unit,
 ) {
     val groups = shots.filter { it.todos.isNotEmpty() }.sortedBy { s -> s.todos.all { it in s.doneTodos } } // stable: newest first within each
     val open = groups.sumOf { s -> s.todos.count { it !in s.doneTodos } }
@@ -827,7 +856,7 @@ private fun TodoList(
                 )
             }
         }
-        if (groups.isEmpty()) {
+        if (groups.isEmpty() && shots.none { it.waiting.isNotEmpty() || it.suggested.isNotEmpty() }) {
             item {
                 Text(
                     "Checklists, \u201cbuy\u2026\u201d, \u201cremember to\u2026\u201d and lines under a \u201cTo do\u201d heading in your screenshots, notes and voice notes show up here.",
@@ -879,6 +908,70 @@ private fun TodoList(
                 }
             }
         }
+        // Other people's promises: tick them off like to-dos, but they never count as open.
+        val waiting = shots.flatMap { s -> s.waiting.map { s to it } }.sortedBy { (s, item) -> item in s.doneTodos }
+        if (waiting.isNotEmpty()) {
+            item(key = "waiting") {
+                TodoGroup(stringResource(R.string.dock_waiting_on), Modifier.animateItem()) {
+                    waiting.forEach { (shot, item) ->
+                        val done = item in shot.doneTodos
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onTodo(shot, item, !done) }.padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = done, onCheckedChange = { onTodo(shot, item, it) })
+                            Text(
+                                item,
+                                style = MaterialTheme.typography.bodyLarge,
+                                textDecoration = if (done) TextDecoration.LineThrough else null,
+                                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // Found only in screenshots: the same Add / Not a to-do choice as the viewer. Tap the text to open the memory.
+        val suggested = shots.flatMap { s -> s.suggested.map { s to it } }
+        if (suggested.isNotEmpty()) {
+            item(key = "suggested") {
+                TodoGroup(stringResource(R.string.dock_found_in_screenshots), Modifier.animateItem()) {
+                    suggested.forEach { (shot, item) ->
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                item,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f).clickable { onOpen(shot) }.padding(vertical = 10.dp),
+                            )
+                            TextButton(onClick = { onSuggestion(shot, item, MemoryMeta.STATE_KEPT) }) {
+                                Text(stringResource(R.string.todo_action_add))
+                            }
+                            TextButton(onClick = { onSuggestion(shot, item, MemoryMeta.STATE_DISMISSED) }) {
+                                Text(stringResource(R.string.todo_action_dismiss))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A titled card for the to-do list's extra groups. */
+@Composable
+private fun TodoGroup(title: String, modifier: Modifier, content: @Composable () -> Unit) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 4.dp),
+        )
+        Column(Modifier.padding(bottom = 8.dp)) { content() }
     }
 }
 

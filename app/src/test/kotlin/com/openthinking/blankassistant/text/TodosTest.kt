@@ -72,4 +72,30 @@ class TodosTest {
         assertTrue(split.direct.isEmpty())
         assertTrue(split.suggested.isEmpty())
     }
+
+    @Test fun typedNoteWithSomeoneElsesPromiseIsWaiting() {
+        val note = "Sam will send the form"
+        val split = Todos.split(listOf(note), note)
+        assertEquals(listOf(Promise("Send the form", "Sam")), split.waiting)
+        assertTrue(split.direct.isEmpty())
+        assertTrue(split.suggested.isEmpty())
+    }
+
+    @Test fun myPromiseInCaptionIsDirect() {
+        val split = Todos.split(listOf("I'll send the deck by Fri"), "")
+        assertEquals(listOf("Send the deck by Fri"), split.direct)
+        assertTrue(split.suggested.isEmpty())
+    }
+
+    @Test fun promisesOnlyInOcrAreSuggestions() {
+        val split = Todos.split(listOf(""), "I'll send the deck by Fri\nSam will send the form")
+        assertTrue(split.direct.isEmpty())
+        assertTrue(split.waiting.isEmpty())
+        assertEquals(listOf("Send the deck by Fri", "Sam: Send the form"), split.suggested)
+    }
+
+    @Test fun promiseAlreadyFoundByParseIsNotRepeated() {
+        val split = Todos.split(listOf("To do: send the deck\nI'll send the deck"), "")
+        assertEquals(listOf("Send the deck"), split.direct)
+    }
 }

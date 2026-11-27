@@ -9,7 +9,8 @@ package com.openthinking.blankassistant.text
  *
  * ponytail: ticked boxes in a screenshot still come out open (what is done is what you tick in the app); English only.
  */
-data class Split(val direct: List<String>, val suggested: List<String>)
+/** waiting = promises other people made in the user's own words ("Sam will send the form"). */
+data class Split(val direct: List<String>, val suggested: List<String>, val waiting: List<Promise> = emptyList())
 
 object Todos {
     private val I = RegexOption.IGNORE_CASE
@@ -46,14 +47,20 @@ object Todos {
         return found.values.toList()
     }
 
+    /**
+     * Splits to-dos by where they came from. The user's own words (caption, transcript) give direct to-dos, including
+     * "I'll ..." promises, and "Sam will ..." goes to waiting. Everything found only in OCR is a suggestion.
+     */
     fun split(direct: List<String>, ocr: String): Split {
-        val directItems = parse(*direct.toTypedArray())
+        val own = direct.flatMap { Promises.parse(it) }
+        val directItems = (parse(*direct.toTypedArray()) + own.filter { it.who == null }.map { it.item }).distinctBy { it.lowercase() }
+        val waiting = own.filter { it.who != null }.distinctBy { it.label.lowercase() }
         if (direct.any { it.isNotBlank() && it.trim().equals(ocr.trim(), ignoreCase = true) }) {
-            return Split(directItems, emptyList())
+            return Split(directItems, emptyList(), waiting)
         }
-        val seen = directItems.map { it.lowercase() }.toSet()
-        val suggested = parse(ocr).filter { it.lowercase() !in seen }
-        return Split(directItems, suggested)
+        val seen = (directItems + waiting.map { it.label }).map { it.lowercase() }.toSet()
+        val suggested = (parse(ocr) + Promises.parse(ocr).map { it.label }).distinctBy { it.lowercase() }.filter { it.lowercase() !in seen }
+        return Split(directItems, suggested, waiting)
     }
 
     /**

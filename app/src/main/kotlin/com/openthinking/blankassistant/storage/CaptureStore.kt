@@ -50,9 +50,16 @@ object CaptureStore {
         /** Package and name of the app it was taken in; empty if unknown. */
         val app: String = "",
         val appLabel: String = "",
-        /** To-dos found in the caption, the text and the transcript, and which of them are ticked off. */
+        /** Real to-dos (from the user's own words, plus suggestions they added) and which of them are ticked off. */
         val todos: List<String> = emptyList(),
         val doneTodos: Set<String> = emptySet(),
+        /** To-dos only seen in the screenshot, not added or hidden yet. */
+        val suggested: List<String> = emptyList(),
+        /** Other people's promises, as "Sam: Send the form". Ticked in [doneTodos] too. */
+        val waiting: List<String> = emptyList(),
+        /** Suggestions the user added or said are not a to-do. */
+        val keptTodos: Set<String> = emptySet(),
+        val dismissedTodos: Set<String> = emptySet(),
     )
 
     private val imagesCollection: Uri

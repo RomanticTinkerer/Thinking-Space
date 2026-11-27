@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dock_waiting_on">Waiting on</string>
+    <string name="dock_found_in_screenshots">Found in screenshots</string>
+    <string name="dock_todo_added">Added to to-dos</string>
+    <string name="dock_todo_hidden">Hidden, not a to-do</string>
+</resources>
