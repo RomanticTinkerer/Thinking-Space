@@ -39,4 +39,54 @@ class TextActionsTest {
     @Test fun timesDatesAndPricesAreLeftAlone() {
         assertTrue(kinds("Meet at 7:30 PM on 14/11/2026, tickets ₹450").isEmpty())
     }
+
+    @Test fun businessCardGivesContactAndWhatsApp() {
+        val card = """
+            Rahul Mehta
+            Senior Manager
+            Acme Technologies Pvt Ltd
+            +91 98765 43210
+            rahul@acme.in
+        """.trimIndent()
+        val actions = TextActions.parse(card)
+        val contact = actions.first()
+        assertEquals(Kind.CONTACT, contact.kind)
+        assertEquals("Rahul Mehta", contact.value)
+        assertEquals("Rahul Mehta", contact.extras["name"])
+        assertEquals("+91 98765 43210", contact.extras["phone"])
+        assertEquals("rahul@acme.in", contact.extras["email"])
+        assertEquals("Acme Technologies Pvt Ltd", contact.extras["company"])
+        assertEquals("Save Rahul Mehta", contact.label)
+
+        val wa = actions.first { it.kind == Kind.WHATSAPP }
+        assertEquals("wa.me/919876543210", wa.value)
+        assertEquals("WhatsApp", wa.label)
+    }
+
+    @Test fun ordinaryPhoneGivesNoContactAndNoWhatsApp() {
+        val actions = TextActions.parse("Call +91 98765 43210")
+        assertTrue(actions.none { it.kind == Kind.CONTACT })
+        assertTrue(actions.none { it.kind == Kind.WHATSAPP })
+        assertEquals(listOf(Kind.PHONE to "+91 98765 43210"), kinds("Call +91 98765 43210"))
+    }
+
+    @Test fun mentionsWhatsAppGivesWhatsAppChip() {
+        val actions = TextActions.parse("WhatsApp me at 9876543210")
+        val wa = actions.firstOrNull { it.kind == Kind.WHATSAPP }
+        assertEquals("wa.me/919876543210", wa?.value)
+        assertTrue(actions.none { it.kind == Kind.CONTACT })
+    }
+
+    @Test fun waMeLinkKeepsLinkWithoutDuplicateWhatsApp() {
+        val actions = TextActions.parse("Visit wa.me/919876543210 or call +91 98765 43210")
+        assertEquals(1, actions.count { it.kind == Kind.WHATSAPP })
+        assertTrue(actions.any { it.kind == Kind.LINK })
+    }
+
+    @Test fun actionEqualityAndDistinct() {
+        val a1 = TextAction(Kind.CONTACT, "Rahul Mehta", mapOf("name" to "Rahul Mehta"))
+        val a2 = TextAction(Kind.CONTACT, "Rahul Mehta", mapOf("name" to "Rahul Mehta"))
+        assertEquals(a1, a2)
+        assertEquals(1, listOf(a1, a2).distinct().size)
+    }
 }
