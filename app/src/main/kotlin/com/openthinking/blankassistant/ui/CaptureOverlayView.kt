@@ -475,9 +475,10 @@ class CaptureOverlayView(
 
     /**
      * Plays the capture animation: full-bleed screenshot -> zooms out into the frame.
-     * [crop] is where the crop handles start (fractions of the image); null shows none.
+     * [crop] is where the crop handles start (fractions of the image); null shows none. [fromTop] is how far
+     * below the top of the screen the image starts at first (the status bar that was cut off), so it doesn't jump.
      */
-    fun showScreenshot(bitmap: Bitmap, crop: RectF?) {
+    fun showScreenshot(bitmap: Bitmap, crop: RectF?, fromTop: Int = 0) {
         if (shown) return
         shown = true
         message.visibility = GONE
@@ -507,9 +508,11 @@ class CaptureOverlayView(
         }
         frame.clipToOutline = true
 
+        // Centred, the frame's top sits at (screenH - frameH) / 2; move it to where the image really was.
+        val startTranslationY = if (fromTop > 0) fromTop - (screenH - frameH) / 2f else 0f
         frame.scaleX = 1f
         frame.scaleY = 1f
-        frame.translationY = 0f
+        frame.translationY = startTranslationY
         frame.visibility = VISIBLE
         controls.visibility = VISIBLE
 
@@ -564,7 +567,7 @@ class CaptureOverlayView(
                 val s = 1f + (endScale - 1f) * t
                 frame.scaleX = s
                 frame.scaleY = s
-                frame.translationY = endTranslationY * t
+                frame.translationY = startTranslationY + (endTranslationY - startTranslationY) * t
                 // The screen's own rounded corners ease into the thumbnail's corners.
                 frameCornerRadius = fromRadius + (endRadius - fromRadius) * t
                 frame.invalidateOutline()

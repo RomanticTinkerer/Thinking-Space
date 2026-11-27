@@ -150,10 +150,14 @@ class AssistSession(sessionContext: Context) :
             overlay.showUnavailable()
             return
         }
-        this.screenshot = screenshot
-        // The crop box starts below the status bar when that is cut off anyway, so what you see is what is saved.
-        val crop = if (AppSettings.cropOutline(context)) RectF(0f, statusBarCut(screenshot) / screenshot.height.toFloat(), 1f, 1f) else null
-        overlay.showScreenshot(screenshot, crop)
+        // The status bar goes at once, from the preview too (unless kept in settings). The text reader gets the
+        // full capture: it skips the status bar itself.
+        val cut = statusBarCut(screenshot)
+        val shot = withoutStatusBar(screenshot)
+        this.screenshot = shot
+        val crop = if (AppSettings.cropOutline(context)) RectF(0f, 0f, 1f, 1f) else null
+        // Starts lined up with the real screen (the image now begins below the status bar), then morphs.
+        overlay.showScreenshot(shot, crop, fromTop = cut * context.resources.displayMetrics.widthPixels / screenshot.width)
         readText(screenshot)
     }
 
@@ -389,7 +393,7 @@ class AssistSession(sessionContext: Context) :
         uiScope.launch {
             val (imageUri, noteSaved) = withContext(Dispatchers.IO) {
                 if (savedImageUri == null) {
-                    CaptureStore.saveScreenshot(context, crop?.let { cropped(bitmap, it) } ?: withoutStatusBar(bitmap))?.let { (uri, base) ->
+                    CaptureStore.saveScreenshot(context, crop?.let { cropped(bitmap, it) } ?: bitmap)?.let { (uri, base) ->
                         savedImageUri = uri
                         savedBaseName = base
                     }
