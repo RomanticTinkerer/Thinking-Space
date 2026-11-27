@@ -64,7 +64,7 @@ object EventParser {
 
     // Words that say "this is about something happening". Needed when the date is only "tomorrow", "Friday" or "in 2 hours".
     private val CUE = Regex(
-        """\b(meet(?:ing|s)?|party|lunch|dinner|breakfast|brunch|call|class|exam|test|quiz|deadline|due|submit|flight|train|bus|appointment|appt|interview|concert|show|movie|match|game|event|reminder|remind|come|coming|see you|let'?s|lets|tonight|starts?|starting|begins?|leave|leaving|pick|catch|join|webinar|session|lecture|workshop|practice|rehearsal|trip|visit|birthday|wedding|ceremony|conference|hackathon|contest|stream|live|launch|reservation|booking|tickets?|doors|rsvp|expires?|closes?|opens?|ends?|arriv\w*|reach|there)\b""", I,
+        """\b(meet(?:ing|s)?|party|lunch|dinner|breakfast|brunch|call|class|exam|test|quiz|deadline|due|submit|flight|train|bus|appointment|appt|interview|concert|show|movie|match|game|event|reminder|remind|come|coming|see you|let'?s|lets|tonight|starts?|starting|begins?|leave|leaving|pick|catch|join|webinar|session|lecture|workshop|practice|rehearsal|trip|visit|birthday|wedding|ceremony|conference|hackathon|contest|stream|live|launch|reservation|booking|tickets?|doors|rsvp|expires?|closes?|opens?|ends?|arriv\w*|reach|there|moved|rescheduled|postponed|pushed)\b""", I,
     )
     private val DURATION = Regex(
         """\b(?:(?:in|within|after)|(?:starting|starts?|begins?)\s+is)\s+~?\s*(\d{1,3}|an?|one|two|three|four|five|six|half an?)\s*(hours?|hrs?|h|minutes?|mins?|days?|weeks?)\b""", I,
@@ -376,4 +376,7 @@ object EventParser {
         }
         return null
     }
+
+    internal fun times(line: String): List<Pair<LocalTime, LocalTime?>> =
+        TIME.findAll(line).mapNotNull { clock(it.groupValues) }.toList()
 }
