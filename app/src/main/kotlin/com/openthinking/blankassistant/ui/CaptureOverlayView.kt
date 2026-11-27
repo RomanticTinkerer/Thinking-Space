@@ -78,6 +78,7 @@ class CaptureOverlayView(
         fun onCalendar()
         fun onEventRemind(on: Boolean)
         fun onTextAction(action: TextAction)
+        fun onMoveReminder()
     }
 
     enum class NoteState { NONE, RECORDING, RECORDED }
@@ -769,6 +770,21 @@ class CaptureOverlayView(
             actionChips += chip
             chipRow.addView(chip, chipParams())
         }
+    }
+
+    /** "Move pickup to 4:30 PM": first in the row, gone once tapped. Call after [setActions], which clears it. */
+    fun setMove(label: String) {
+        val chip = OptionChip().apply {
+            show(R.drawable.ic_alarm, label, false)
+            isEnabled = !busy
+        }
+        chip.setOnClickListener {
+            chipRow.removeView(chip)
+            actionChips -= chip
+            listener.onMoveReminder()
+        }
+        actionChips += chip
+        chipRow.addView(chip, 0, chipParams())
     }
 
     /** Where the crop handles are, as fractions of the screenshot; null when they are not shown. */

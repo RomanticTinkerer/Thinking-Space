@@ -63,4 +63,7 @@
     <string name="event_prompt_remind">Remind me</string>
     <string name="event_prompt_close">Dismiss</string>
     <string name="msg_alarm_set">Alarm: %s</string>
+    <string name="chip_move">Move %1$s to %2$s</string>
+    <string name="msg_moved">Moved to %s</string>
+    <string name="msg_move_failed">Couldn\u2019t move the reminder</string>
 </resources>

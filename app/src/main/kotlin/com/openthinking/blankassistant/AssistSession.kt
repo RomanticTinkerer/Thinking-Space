@@ -27,6 +27,9 @@ import com.openthinking.blankassistant.editor.EditorActivity
 import com.openthinking.blankassistant.events.CalendarEvent
 import com.openthinking.blankassistant.events.EventParser
 import com.openthinking.blankassistant.events.AddEventActivity
+import com.openthinking.blankassistant.events.Move
+import com.openthinking.blankassistant.events.MoveCandidates
+import com.openthinking.blankassistant.events.Moves
 import com.openthinking.blankassistant.events.default
 import com.openthinking.blankassistant.events.reminderOptions
 import com.openthinking.blankassistant.events.whenText
@@ -50,6 +53,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * One assistant invocation (hold power button, etc.).
@@ -99,6 +107,7 @@ class AssistSession(sessionContext: Context) :
     private var sourceApp: String? = null // package of the app the screenshot was taken in
     private var textAction: TextAction? = null // the chip tapped: opened once the screenshot is saved
     private var edited = false // back from the editor: the screenshot is already saved
+    private var move: Move? = null // "pickup moved to 4:30" matched to an older memory's reminder, moved only on a tap
 
     override fun onCreateContentView(): View = overlay
 
@@ -200,17 +209,21 @@ class AssistSession(sessionContext: Context) :
         ocrJob = uiScope.launch {
             delay(OCR_DELAY_MS)
             var actions = emptyList<TextAction>()
+            var found: Move? = null
+            val self = savedBaseName // after the editor this screenshot has its own reminder: not a match for itself
             val text = withContext(Dispatchers.Default) {
                 // The system may hand over a hardware bitmap, whose pixels cannot be read.
                 val readable = if (shot.config == Bitmap.Config.HARDWARE) shot.copy(Bitmap.Config.ARGB_8888, false) else shot
                 readable?.let { TextReader(context).use { reader -> reader.read(it) } }
-                    ?.also { actions = TextActions.find(context, it) }
+                    ?.also { actions = TextActions.find(context, it); found = findMove(it, self) }
             }
             if (text == null) { // could not even read the pixels; stays unknown, so the gallery scans it later
                 overlay.setTextState(TextState.NONE)
                 return@launch
             }
             overlay.setActions(actions)
+            move = found
+            found?.let { overlay.setMove(context.getString(R.string.chip_move, it.title(), it.whenText())) }
             ocrText = text
             events = EventParser.parse(text)
             event = events.firstOrNull { it.end >= System.currentTimeMillis() } ?: events.firstOrNull()
@@ -329,6 +342,34 @@ class AssistSession(sessionContext: Context) :
         }
         textAction = action
         completeWith(Pending.ACTION)
+    }
+
+    /** Moves the older memory's reminder to the new time: alarm, meta and the notification it posts all follow. */
+    override fun onMoveReminder() {
+        val m = move ?: return
+        move = null
+        val at = m.newAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        uiScope.launch {
+            val moved = withContext(Dispatchers.IO) {
+                CaptureStore.existingImages(context)["${m.candidate.id}.png"]?.first
+                    ?.also { Reminders.schedule(context, it, m.candidate.id, at) } != null
+            }
+            if (moved) toast(context.getString(R.string.msg_moved, m.whenText())) else toast(R.string.msg_move_failed)
+        }
+    }
+
+    private fun findMove(text: String, self: String?): Move? = runCatching {
+        Moves.find(text, MoveCandidates.load(context).filter { it.id != self }, LocalDate.now())
+            ?.takeIf { it.newAt != it.candidate.at && it.newAt.isAfter(LocalDateTime.now()) }
+    }.onFailure { Timber.w(it, "Could not look for a moved event") }.getOrNull()
+
+    /** First few words of the older memory, for the chip. */
+    private fun Move.title(): String = candidate.text.split(Regex("\\s+")).filter { it.isNotBlank() }.take(3).joinToString(" ").take(24)
+
+    /** "4:30 PM", or "Sun 6:00 PM" when the day changes too. */
+    private fun Move.whenText(): String {
+        val time = newAt.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+        return if (newAt.toLocalDate() == candidate.at.toLocalDate()) time else newAt.format(DateTimeFormatter.ofPattern("EEE ")) + time
     }
 
     // --- VoiceNoteRecorder.Callbacks ---------------------------------------------------------
@@ -549,6 +590,7 @@ class AssistSession(sessionContext: Context) :
         pinned = false
         edited = false
         textAction = null
+        move = null
     }
 
     /** Stops any recording and deletes the temporary note; safe to call repeatedly. */
