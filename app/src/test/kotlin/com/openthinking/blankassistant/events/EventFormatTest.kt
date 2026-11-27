@@ -34,4 +34,32 @@ class EventFormatTest {
     @Test fun whenText() {
         assertEquals("Sat, 14 Nov \u00b7 All day", parse("Diwali\nNov 14, 2026").whenText(zone, Locale.ENGLISH))
     }
+
+    @Test fun deadlineTimedEventDefaultsToOneDayBefore() {
+        val o = parse("Assignment due\nFri, Nov 14 \u00b7 7:30 PM").reminderOptions(now, zone).default()!!
+        assertEquals("1 day before", o.label)
+        assertEquals(LocalDateTime.of(2026, 11, 13, 19, 30), java.time.Instant.ofEpochMilli(o.at).atZone(zone).toLocalDateTime())
+    }
+
+    @Test fun deadlineAllDayEventDefaultsToNineAmDayBefore() {
+        val o = parse("Application deadline\nNov 14, 2026").reminderOptions(now, zone).default()!!
+        assertEquals("9 AM the day before", o.label)
+        assertEquals(LocalDateTime.of(2026, 11, 13, 9, 0), java.time.Instant.ofEpochMilli(o.at).atZone(zone).toLocalDateTime())
+    }
+
+    @Test fun renewalAllDayEventAddsAndPrefersThirtyDaysBefore() {
+        val options = parse("Passport renewal\nDec 20, 2026").reminderOptions(now, zone)
+        assertTrue(options.any { it.label == "30 days before" })
+        val o = options.default()!!
+        assertEquals("30 days before", o.label)
+        assertEquals(LocalDateTime.of(2026, 11, 20, 9, 0), java.time.Instant.ofEpochMilli(o.at).atZone(zone).toLocalDateTime())
+    }
+
+    @Test fun renewalTimedEventAddsAndPrefersThirtyDaysBeforeAtNine() {
+        val options = parse("Warranty expires\nDec 20, 2026 \u00b7 6:00 PM").reminderOptions(now, zone)
+        assertTrue(options.any { it.label == "30 days before" })
+        val o = options.default()!!
+        assertEquals("30 days before", o.label)
+        assertEquals(LocalDateTime.of(2026, 11, 20, 9, 0), java.time.Instant.ofEpochMilli(o.at).atZone(zone).toLocalDateTime())
+    }
 }
