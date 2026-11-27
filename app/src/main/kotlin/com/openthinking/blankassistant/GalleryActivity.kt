@@ -88,6 +88,10 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -114,6 +118,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,6 +151,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -171,6 +178,9 @@ class GalleryActivity : ComponentActivity() {
     private var noteOpen by mutableStateOf(false)
     private var groupByApp by mutableStateOf(true)
     private var layout by mutableStateOf(GalleryLayout.Staggered)
+    // A delete waiting for its Undo snackbar to run out. Hidden from the list until it is committed.
+    private var pendingDelete by mutableStateOf(emptyList<Shot>())
+    private var deleteTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -204,17 +214,11 @@ class GalleryActivity : ComponentActivity() {
                     isDefault = isDefault,
                     loadThumb = ::loadThumb,
                     onOpen = { startActivity(Intent(this, ViewerActivity::class.java).setData(it.uri)) },
-                    onDelete = { doomed ->
-                        io.execute {
-                            val meta = MemoryMeta(this)
-                            doomed.forEach {
-                                Reminders.cancel(this, it.uri, it.baseName)
-                                meta.forget(it.baseName)
-                                CaptureStore.delete(this, it.uri)
-                            }
-                            reload()
-                        }
-                    },
+                    onDelete = ::stageDelete,
+                    onUndoDelete = ::undoDelete,
+                    onCommitDelete = ::commitDelete,
+                    pendingDeleteCount = pendingDelete.size,
+                    deleteTick = deleteTick,
                     onPin = { chosen, pin ->
                         val meta = MemoryMeta(this)
                         chosen.forEach { meta.setPinned(it.baseName, pin) }
@@ -249,7 +253,53 @@ class GalleryActivity : ComponentActivity() {
         io.execute(::reload)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        io.execute(::reload) // picks up a delete the viewer handed back (see reload)
+    }
+
+    // A pending delete runs when the screen goes away, so nothing is left half done.
+    override fun onStop() {
+        commitDelete()
+        super.onStop()
+    }
+
+    /** Hides the chosen memories now and keeps them for the Undo snackbar. */
+    private fun stageDelete(chosen: List<Shot>) {
+        if (chosen.isEmpty()) return
+        commitDelete() // an earlier batch that was still waiting goes through now
+        pendingDelete = chosen
+        val gone = chosen.map { it.uri }.toSet()
+        shots = shots?.filter { it.uri !in gone }
+        deleteTick++
+    }
+
+    /** Deletes whatever is waiting for Undo, for real. Safe to call when nothing is pending. */
+    private fun commitDelete() {
+        val doomed = pendingDelete
+        if (doomed.isEmpty()) return
+        pendingDelete = emptyList()
+        io.execute {
+            val meta = MemoryMeta(this)
+            doomed.forEach {
+                Reminders.cancel(this, it.uri, it.baseName)
+                meta.forget(it.baseName)
+                CaptureStore.delete(this, it.uri)
+            }
+            reload()
+        }
+    }
+
+    /** Nothing was deleted yet, so a reload brings the memories back untouched. */
+    private fun undoDelete() {
+        if (pendingDelete.isEmpty()) return
+        pendingDelete = emptyList()
+        io.execute(::reload)
+    }
+
     private fun reload() {
+        if (isDestroyed) return // a reload queued before destroy must not touch the stopped executors
         val meta = MemoryMeta(this)
         val labels = HashMap<String, String>()
         fun label(pkg: String) = labels.getOrPut(pkg) {
@@ -269,7 +319,17 @@ class GalleryActivity : ComponentActivity() {
                     doneTodos = meta.doneTodos(it.baseName),
                 ).withTodos()
             }
-        runOnUiThread { if (!isDestroyed) shots = list }
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            val hidden = pendingDelete.map { it.uri }.toSet()
+            shots = list.filter { it.uri !in hidden }
+            // The viewer's Delete hands its memory back through deleteHandoff (in this process, never the intent:
+            // this screen is exported, so an intent could come from any app). Read here so a recreate can't lose it.
+            deleteHandoff?.let { wanted ->
+                deleteHandoff = null
+                list.firstOrNull { it.uri == wanted }?.let { stageDelete(listOf(it)) }
+            }
+        }
         scanText(list)
         transcribeNotes(list)
     }
@@ -342,7 +402,7 @@ class GalleryActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        io.shutdownNow()
+        io.shutdown() // queued work (a committed delete) still runs
         ocrIo.shutdownNow()
         asrIo.shutdownNow()
         super.onDestroy()
@@ -355,6 +415,9 @@ class GalleryActivity : ComponentActivity() {
 }
 
 private const val EXTRA_NEW_NOTE = "new_note"
+
+/** Set by the viewer's Delete just before it opens the gallery, which then deletes it with Undo. */
+internal var deleteHandoff: Uri? = null
 
 private fun Shot.withTodos() = copy(todos = Todos.parse(caption, ocrText, transcript))
 
@@ -390,6 +453,10 @@ private fun GalleryScreen(
     loadThumb: suspend (Uri) -> ImageBitmap?,
     onOpen: (Shot) -> Unit,
     onDelete: (List<Shot>) -> Unit,
+    onUndoDelete: () -> Unit,
+    onCommitDelete: () -> Unit,
+    pendingDeleteCount: Int,
+    deleteTick: Int,
     onPin: (List<Shot>, Boolean) -> Unit,
     onSetDefault: () -> Unit,
     onSetup: () -> Unit,
@@ -399,10 +466,35 @@ private fun GalleryScreen(
     val openTodos = shots.orEmpty().sumOf { s -> s.todos.count { it !in s.doneTodos } }
     // Long-press a card to start selecting; while anything is selected, taps toggle cards.
     var selected by remember { mutableStateOf(emptySet<Uri>()) }
-    var confirmDelete by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var tabKey by rememberSaveable { mutableStateOf("all") }
     var layoutMenu by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var todoJob by remember { mutableStateOf<Job?>(null) }
+    // The delete snackbar is the only thing that commits the delete, so the list stays reversible.
+    LaunchedEffect(deleteTick, pendingDeleteCount) {
+        if (deleteTick == 0 || pendingDeleteCount == 0) return@LaunchedEffect
+        val result = snackbar.showSnackbar(
+            message = if (pendingDeleteCount == 1) "Deleted 1 memory" else "Deleted $pendingDeleteCount memories",
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) onUndoDelete() else onCommitDelete()
+    }
+    // A ticked to-do sinks to the bottom, so offer a way back right away.
+    val onTickTodo: (Shot, String, Boolean) -> Unit = { shot, item, done ->
+        onTodo(shot, item, done)
+        todoJob?.cancel()
+        todoJob = scope.launch {
+            val result = snackbar.showSnackbar(
+                message = if (done) "Marked done" else "Marked not done",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) onTodo(shot, item, !done)
+        }
+    }
     val tabs = remember(shots, groupByApp) {
         buildList {
             add(Tab("all", "All", Icons.Rounded.PhotoLibrary))
@@ -436,6 +528,7 @@ private fun GalleryScreen(
         modifier = Modifier.background(wash),
         containerColor = Color.Transparent,
         contentColor = scheme.onSurface, // a transparent container gives no content colour, so text came out black
+        snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             AnimatedVisibility(visible = !selecting, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -485,7 +578,7 @@ private fun GalleryScreen(
                                 contentDescription = if (allPinned) "Unpin selected" else "Pin selected",
                             )
                         }
-                        IconButton(onClick = { confirmDelete = true }) {
+                        IconButton(onClick = { selected = emptySet(); onDelete(chosen) }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete selected")
                         }
                     } else {
@@ -518,7 +611,7 @@ private fun GalleryScreen(
     ) { padding ->
         when {
             shots == null -> Unit
-            section == Section.Todos -> TodoList(shots, loadThumb, padding, onOpen, onTodo)
+            section == Section.Todos -> TodoList(shots, loadThumb, padding, onOpen, onTickTodo)
             shots.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
@@ -687,22 +780,6 @@ private fun GalleryScreen(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { onNoteOpen(false) }) { Text("Cancel") } },
-        )
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(if (chosen.size == 1) "Delete screenshot?" else "Delete ${chosen.size} screenshots?") },
-            text = { Text(if (chosen.any { it.noteUri != null }) "Their voice notes are deleted too." else "This can\u2019t be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    selected = emptySet()
-                    onDelete(chosen)
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
 }

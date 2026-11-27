@@ -212,14 +212,13 @@ class ViewerActivity : ComponentActivity() {
                     onEdit = { startActivity(Intent().setClassName(packageName, EDITOR_ACTIVITY).setData(uri)) },
                     onDelete = {
                         player.release()
-                        io.execute {
-                            if (base.isNotEmpty()) {
-                                Reminders.cancel(this, uri, base)
-                                meta.forget(base)
-                            }
-                            CaptureStore.delete(this, uri)
-                            runOnUiThread { finish() }
-                        }
+                        // Hand the memory back to the gallery, which deletes it with an Undo snackbar.
+                        deleteHandoff = uri
+                        startActivity(
+                            Intent(this, GalleryActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        )
+                        finish()
                     },
                 )
             }
@@ -599,7 +598,7 @@ private fun ViewerScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete screenshot?") },
-            text = { Text(if (hasNote) "This also deletes its voice note." else "This can\u2019t be undone.") },
+            text = { Text(if (hasNote) "This also deletes its voice note. You can undo this in the gallery." else "You can undo this in the gallery.") },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") }
             },
