@@ -9,6 +9,8 @@ package com.openthinking.blankassistant.text
  *
  * ponytail: ticked boxes in a screenshot still come out open (what is done is what you tick in the app); English only.
  */
+data class Split(val direct: List<String>, val suggested: List<String>)
+
 object Todos {
     private val I = RegexOption.IGNORE_CASE
     private const val BULLET = """(?:[-*•·]|\d{1,2}[.)])?\s*"""
@@ -42,6 +44,16 @@ object Todos {
             }
         }
         return found.values.toList()
+    }
+
+    fun split(direct: List<String>, ocr: String): Split {
+        val directItems = parse(*direct.toTypedArray())
+        if (direct.any { it.isNotBlank() && it.trim().equals(ocr.trim(), ignoreCase = true) }) {
+            return Split(directItems, emptyList())
+        }
+        val seen = directItems.map { it.lowercase() }.toSet()
+        val suggested = parse(ocr).filter { it.lowercase() !in seen }
+        return Split(directItems, suggested)
     }
 
     private const val MAX_LIST = 25
