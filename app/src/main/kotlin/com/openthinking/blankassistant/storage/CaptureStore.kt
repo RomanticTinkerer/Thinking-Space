@@ -82,21 +82,29 @@ object CaptureStore {
         val png = java.io.ByteArrayOutputStream().also {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "PNG compression failed" }
         }.toByteArray()
+        return saveShot(context, null) { it.write(png) }
+    }
+
+    /** Restores [source] as `<preferredBase>.png`, or as the next free `Screenshot<N>.png` if that name is taken. */
+    fun saveScreenshotFile(context: Context, source: File, preferredBase: String): Pair<Uri, String>? =
+        saveShot(context, preferredBase) { out -> source.inputStream().use { it.copyTo(out) } }
+
+    private fun saveShot(context: Context, preferredBase: String?, write: (java.io.OutputStream) -> Unit): Pair<Uri, String>? {
         var n = nextNumber(context)
+        var base = preferredBase ?: "Screenshot${n++}"
         repeat(MAX_NAME_TRIES) {
-            val base = "Screenshot$n"
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, "$base.png")
                 put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, albumPath)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            val uri = insert(context, imagesCollection, values) { it.write(png) } ?: return null
+            val uri = insert(context, imagesCollection, values, write) ?: return null
             if (displayName(context, uri) == "$base.png") return uri to base
-            // A file with this name exists that we can't see (left by an earlier install), so
+            // The name is taken (maybe by a file from an earlier install we can't see), so
             // MediaStore renamed ours. Take the next number instead of keeping "Screenshot1 (2)".
             context.contentResolver.delete(uri, null, null)
-            n++
+            base = "Screenshot${n++}"
         }
         return null
     }
@@ -173,6 +181,27 @@ object CaptureStore {
             source.inputStream().use { it.copyTo(out) }
         }
     }
+
+    /** Album screenshots by display name, with their Uri and size in bytes. */
+    fun existingImages(context: Context): Map<String, Pair<Uri, Long>> {
+        val images = HashMap<String, Pair<Uri, Long>>()
+        context.contentResolver.query(
+            imagesCollection,
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+            arrayOf("$albumPath%"),
+            null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1) ?: continue
+                images[name] = ContentUris.withAppendedId(imagesCollection, c.getLong(0)) to c.getLong(2)
+            }
+        }
+        return images
+    }
+
+    /** Base names that already have a voice note. */
+    fun noteBaseNames(context: Context): Set<String> = notesByBaseName(context).keys
 
     /** Newest first. */
     fun listShots(context: Context): List<Shot> {

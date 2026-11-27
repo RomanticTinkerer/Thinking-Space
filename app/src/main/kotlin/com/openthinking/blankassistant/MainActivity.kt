@@ -3,11 +3,14 @@
 package com.openthinking.blankassistant
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,29 +30,37 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import com.openthinking.blankassistant.storage.AppSettings
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
@@ -64,14 +75,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.openthinking.blankassistant.asr.Transcriber
+import com.openthinking.blankassistant.storage.AppSettings
+import com.openthinking.blankassistant.storage.Backup
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.ui.DesignConfig
 import com.openthinking.blankassistant.ui.DesignSettings
 import com.openthinking.blankassistant.ui.LocalDesign
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.ui.appPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Settings, opened from the corner of the gallery. It is also the assistant's "settings" page and
@@ -81,8 +102,38 @@ class MainActivity : ComponentActivity() {
 
     private var isDefault by mutableStateOf(false)
     private var hasMic by mutableStateOf(false)
+    private var hasNotification by mutableStateOf(false)
+    private var canExactAlarms by mutableStateOf(false)
+    private var assistScreenshot by mutableStateOf(true)
+    private var lastBackup by mutableStateOf(0L)
+    private var backupSubtitle by mutableStateOf("")
+    private var restoreSubtitle by mutableStateOf("")
+    private var isBackingUp by mutableStateOf(false)
+    private var isRestoring by mutableStateOf(false)
+
+    private var showBackupDialog by mutableStateOf(false)
+    private var showRestoreDialog by mutableStateOf(false)
+    private var pendingBackupUri: Uri? = null
+    private var pendingRestoreUri: Uri? = null
+
     private val role = AssistantRoleLauncher(this)
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { hasMic = it }
+    private val askNotification = registerForActivityResult(ActivityResultContracts.RequestPermission()) { hasNotification = it }
+
+    private val createBackupDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        // File first, password second, like restore, so a recreate can't strand a file with no password.
+        if (uri != null) {
+            pendingBackupUri = uri
+            showBackupDialog = true
+        }
+    }
+
+    private val openBackupDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pendingRestoreUri = uri
+            showRestoreDialog = true
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,13 +143,85 @@ class MainActivity : ComponentActivity() {
                 SettingsScreen(
                     isDefault = isDefault,
                     hasMic = hasMic,
+                    hasNotification = hasNotification,
+                    canExactAlarms = canExactAlarms,
+                    assistScreenshot = assistScreenshot,
+                    lastBackup = lastBackup,
+                    backupSubtitle = backupSubtitle,
+                    restoreSubtitle = restoreSubtitle,
+                    isBackingUp = isBackingUp,
+                    isRestoring = isRestoring,
                     version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
                     onBack = ::finish,
                     onDefaultAssistant = role::launch,
                     onMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
+                    onNotification = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            askNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onExactAlarms = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            runCatching { startActivity(intent) }
+                        }
+                    },
+                    onAssistScreenshot = { openAssistantSettings(this) },
+                    onTryCapture = {
+                        sendBroadcast(Intent(AssistInteractionService.ACTION_TRY_CAPTURE).setPackage(packageName))
+                    },
+                    onStartBackup = {
+                        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                        createBackupDoc.launch("ThinkingSpace-$today.tsbackup")
+                    },
+                    onStartRestore = { openBackupDoc.launch(arrayOf("*/*", "application/octet-stream")) },
                     onRescan = { MemoryMeta(this).clearOcr() },
                     onOpen = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } },
                 )
+
+                if (showBackupDialog) {
+                    PasswordDialog(
+                        title = "Back up everything",
+                        confirmLabel = "Back up",
+                        isBackup = true,
+                        onDismiss = {
+                            showBackupDialog = false
+                            // Cancelled: remove the empty file the picker just created.
+                            pendingBackupUri?.let { runCatching { DocumentsContract.deleteDocument(contentResolver, it) } }
+                            pendingBackupUri = null
+                        },
+                        onConfirm = { password ->
+                            val uri = pendingBackupUri
+                            showBackupDialog = false
+                            pendingBackupUri = null
+                            if (uri != null) {
+                                runBackup(uri, password.toCharArray())
+                            }
+                        },
+                    )
+                }
+
+                if (showRestoreDialog) {
+                    PasswordDialog(
+                        title = "Restore from a backup",
+                        confirmLabel = "Restore",
+                        isBackup = false,
+                        onDismiss = {
+                            showRestoreDialog = false
+                            pendingRestoreUri = null
+                        },
+                        onConfirm = { password ->
+                            val uri = pendingRestoreUri
+                            showRestoreDialog = false
+                            pendingRestoreUri = null
+                            if (uri != null) {
+                                runRestore(uri, password.toCharArray())
+                            }
+                        },
+                    )
+                }
             }
         }
         refresh()
@@ -113,6 +236,62 @@ class MainActivity : ComponentActivity() {
     private fun refresh() {
         isDefault = isDefaultAssistant(this)
         hasMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        hasNotification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        canExactAlarms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        } else {
+            true
+        }
+        assistScreenshot = runCatching { Settings.Secure.getInt(contentResolver, "assist_screenshot", 1) == 1 }.getOrDefault(true)
+        lastBackup = AppSettings.prefs(this).getLong(Backup.KEY_LAST_BACKUP, 0L)
+    }
+
+    private fun runBackup(uri: Uri, password: CharArray) {
+        isBackingUp = true
+        backupSubtitle = "Starting backup..."
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = Backup.backup(applicationContext, uri, password) { progress ->
+                runOnUiThread { backupSubtitle = progress }
+            }
+            withContext(Dispatchers.Main) {
+                isBackingUp = false
+                result.fold(
+                    onSuccess = { count ->
+                        refresh()
+                        backupSubtitle = "Done. $count memories saved."
+                    },
+                    onFailure = { error ->
+                        backupSubtitle = "Failed: ${error.message ?: "Unknown error"}"
+                    },
+                )
+            }
+        }
+    }
+
+    private fun runRestore(uri: Uri, password: CharArray) {
+        isRestoring = true
+        restoreSubtitle = "Starting restore..."
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = Backup.restore(applicationContext, uri, password) { progress ->
+                runOnUiThread { restoreSubtitle = progress }
+            }
+            withContext(Dispatchers.Main) {
+                isRestoring = false
+                result.fold(
+                    onSuccess = { report ->
+                        refresh()
+                        restoreSubtitle = "Done. Restored ${report.restored} memories (${report.skipped} already present)."
+                    },
+                    onFailure = { error ->
+                        restoreSubtitle = error.message ?: "Restore failed"
+                    },
+                )
+            }
+        }
     }
 
     companion object {
@@ -126,10 +305,24 @@ private const val REPO = "https://github.com/RomanticTinkerer/Thinking-Space"
 private fun SettingsScreen(
     isDefault: Boolean,
     hasMic: Boolean,
+    hasNotification: Boolean,
+    canExactAlarms: Boolean,
+    assistScreenshot: Boolean,
+    lastBackup: Long,
+    backupSubtitle: String,
+    restoreSubtitle: String,
+    isBackingUp: Boolean,
+    isRestoring: Boolean,
     version: String,
     onBack: () -> Unit,
     onDefaultAssistant: () -> Unit,
     onMic: () -> Unit,
+    onNotification: () -> Unit,
+    onExactAlarms: () -> Unit,
+    onAssistScreenshot: () -> Unit,
+    onTryCapture: () -> Unit,
+    onStartBackup: () -> Unit,
+    onStartRestore: () -> Unit,
     onRescan: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
@@ -191,8 +384,30 @@ private fun SettingsScreen(
                     },
                     {
                         SettingRow(
+                            Icons.Rounded.Notifications, "Notifications",
+                            if (hasNotification) "Allowed for reminder alerts." else "Needed for reminders. Tap to allow.",
+                            onClick = if (hasNotification) null else onNotification,
+                        )
+                    },
+                    {
+                        SettingRow(
+                            Icons.Rounded.Alarm, "Exact alarms",
+                            if (canExactAlarms) "Allowed for exact reminder times." else "Needed for exact reminders. Tap to allow in settings.",
+                            onClick = if (canExactAlarms) null else onExactAlarms,
+                        )
+                    },
+                    {
+                        SettingRow(
                             Icons.Rounded.Info, "Use screenshot",
-                            "In your phone\u2019s Digital assistant settings, switch on \u201cUse screenshot\u201d. That is how the assistant gets the screen.",
+                            if (assistScreenshot) "On. The assistant can capture your screen." else "Off. Switch on \u201cUse screenshot\u201d in Digital assistant settings so the assistant can capture your screen.",
+                            onClick = if (assistScreenshot) null else onAssistScreenshot,
+                        )
+                    },
+                    {
+                        SettingRow(
+                            Icons.Rounded.PlayArrow, "Try a capture",
+                            if (isDefault) "Test screen capture without holding the power button." else "Set Thinking Space as default assistant first.",
+                            onClick = if (isDefault) onTryCapture else null,
                         )
                     },
                 )
@@ -219,7 +434,7 @@ private fun SettingsScreen(
                             trailing = {
                                 Switch(
                                     checked = dynamic && canDynamic,
-                                    onCheckedChange = null, // the whole row handles the tap
+                                    onCheckedChange = null,
                                     enabled = canDynamic,
                                 )
                             },
@@ -283,6 +498,36 @@ private fun SettingsScreen(
                 )
             }
             item {
+                val lastBackupText = if (lastBackup > 0L) {
+                    SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackup))
+                } else {
+                    "Never"
+                }
+                Section(
+                    "Backup",
+                    {
+                        SettingRow(
+                            Icons.Rounded.Backup, "Back up everything",
+                            backupSubtitle.ifEmpty { "Last backup: $lastBackupText. Saves all screenshots, voice notes and metadata." },
+                            onClick = if (isBackingUp || isRestoring) null else onStartBackup,
+                            trailing = if (isBackingUp) {
+                                { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
+                            } else null,
+                        )
+                    },
+                    {
+                        SettingRow(
+                            Icons.Rounded.Restore, "Restore from a backup",
+                            restoreSubtitle.ifEmpty { "Restore memories from an encrypted backup file." },
+                            onClick = if (isBackingUp || isRestoring) null else onStartRestore,
+                            trailing = if (isRestoring) {
+                                { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
+                            } else null,
+                        )
+                    },
+                )
+            }
+            item {
                 Section(
                     "About",
                     { SettingRow(Icons.Rounded.Info, "Version", version) },
@@ -298,6 +543,67 @@ private fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PasswordDialog(
+    title: String,
+    confirmLabel: String,
+    isBackup: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    val mismatch = isBackup && confirmPassword.isNotEmpty() && password != confirmPassword
+    val canSubmit = password.isNotEmpty() && (!isBackup || (confirmPassword.isNotEmpty() && password == confirmPassword))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (isBackup) "Choose a password to encrypt your backup. You will need it to restore."
+                    else "Enter the password used to encrypt this backup.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (isBackup) {
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it },
+                        label = { Text("Confirm password") },
+                        singleLine = true,
+                        isError = mismatch,
+                        supportingText = if (mismatch) { { Text("Passwords do not match") } } else null,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(password) },
+                enabled = canSubmit,
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable
