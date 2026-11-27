@@ -55,6 +55,10 @@
     <string name="shortcut_memo_long">Record a voice memo</string>
     <string name="shortcut_note_short">New note</string>
     <string name="shortcut_note_long">Write a quick note</string>
+    <string name="tile_snap">Snap</string>
+    <string name="shortcut_snap_short">Snap</string>
+    <string name="shortcut_snap_long">Take a photo and save it</string>
+    <string name="msg_no_camera">No camera app found</string>
     <string name="event_prompt_calendar">Calendar</string>
     <string name="event_prompt_remind">Remind me</string>
     <string name="event_prompt_close">Dismiss</string>

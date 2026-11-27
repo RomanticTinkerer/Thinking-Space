@@ -26,4 +26,15 @@
                 android:value="true" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="snap"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_snap"
+        android:shortcutShortLabel="@string/shortcut_snap_short"
+        android:shortcutLongLabel="@string/shortcut_snap_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.openthinking.blankassistant"
+            android:targetClass="com.openthinking.blankassistant.SnapActivity" />
+    </shortcut>
 </shortcuts>

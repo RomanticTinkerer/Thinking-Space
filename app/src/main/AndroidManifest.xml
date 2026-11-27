@@ -78,6 +78,32 @@
             android:excludeFromRecents="true"
             android:label="@string/shortcut_memo_short" />
 
+        <!--
+            Snap: opens the camera app and saves the photo. Launcher shortcut and Quick Settings tile open this.
+            configChanges: a rotation while saving must not recreate it, or the see-through window would stay open.
+            Do not declare the CAMERA permission: the camera app takes the photo, and declaring it without
+            having it makes that call throw.
+        -->
+        <activity
+            android:name=".SnapActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/shortcut_snap_short"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ThinkingSpace.Translucent" />
+
+        <!-- Lets the camera app write the Snap photo into one cache folder. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- "Share to Thinking Space": saves shared text, links, images and audio, then closes. -->
         <activity
             android:name=".ShareReceiverActivity"
@@ -104,6 +130,17 @@
             android:exported="true"
             android:icon="@drawable/ic_mic"
             android:label="@string/tile_memo"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".SnapTile"
+            android:exported="true"
+            android:icon="@drawable/ic_photo_camera"
+            android:label="@string/tile_snap"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
