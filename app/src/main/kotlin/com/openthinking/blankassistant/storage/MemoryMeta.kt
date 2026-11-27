@@ -35,6 +35,14 @@ class MemoryMeta(context: Context) {
         if (at > 0L) putLong("rem:$base", at) else remove("rem:$base")
     }.apply()
 
+    /** All pending reminders: base name to scheduled epoch millis. */
+    fun reminders(): Map<String, Long> = prefs.all
+        .filterKeys { it.startsWith("rem:") }
+        .mapNotNull { (k, v) ->
+            val at = (v as? Number)?.toLong() ?: return@mapNotNull null
+            if (at > 0L) k.removePrefix("rem:") to at else null
+        }.toMap()
+
     /** Text OCR found in the image. null = not scanned yet, "" = scanned and nothing found. */
     fun ocr(base: String): String? = prefs.getString("ocr5:$base", null)
 

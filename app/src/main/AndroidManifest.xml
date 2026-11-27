@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Reminders on screenshots (Android 13+ asks at the moment you set one). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Reminders: exact alarms on Android 12+ (USE_EXACT_ALARM for 13+, SCHEDULE_EXACT_ALARM for 12). -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <!-- Re-arm pending reminders after reboot or time change. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Adds detected events to the calendars on the phone (asked for the first time you tap Add to calendar). -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
@@ -104,6 +111,16 @@
         </service>
 
         <receiver android:name=".reminder.Reminders$ReminderReceiver" android:exported="false" />
+        <receiver
+            android:name=".reminder.Reminders$BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The service the system binds to once this app is the default assistant. -->
         <service

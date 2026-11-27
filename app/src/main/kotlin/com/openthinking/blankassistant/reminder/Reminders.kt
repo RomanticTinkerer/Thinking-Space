@@ -1,6 +1,7 @@
 package com.openthinking.blankassistant.reminder
 
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,19 +11,25 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.text.format.DateUtils
+import android.util.Size
 import java.util.Calendar
+import timber.log.Timber
 import com.openthinking.blankassistant.R
 import com.openthinking.blankassistant.ViewerActivity
+import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
 
 /**
  * "Remind me about this screenshot": one alarm per screenshot, set like a clock alarm (exact, shown in the
- * status bar, fires in Doze), that posts a notification with the alarm sound opening it. ponytail: alarms don't survive a reboot; re-arm from [MemoryMeta] on BOOT_COMPLETED if that matters.
+ * status bar, fires in Doze), that posts an actionable notification.
  */
 object Reminders {
     private const val CHANNEL_ID = "alarms" // "reminders" was a quiet channel; sound can't be changed on an existing one
     private const val EXTRA_BASE = "base"
+    const val ACTION_DONE = "com.openthinking.blankassistant.reminder.ACTION_DONE"
+    const val ACTION_SNOOZE = "com.openthinking.blankassistant.reminder.ACTION_SNOOZE"
 
     fun hoursFromNow(h: Int) = System.currentTimeMillis() + h * DateUtils.HOUR_IN_MILLIS
 
@@ -40,18 +47,61 @@ object Reminders {
     }
 
     fun schedule(context: Context, image: Uri, base: String, at: Long) {
+        val am = context.getSystemService(AlarmManager::class.java)
+        if (am == null) {
+            Timber.e("AlarmManager unavailable; cannot schedule reminder for $base")
+            return
+        }
+        val pi = alarmIntent(context, image, base)
         val show = PendingIntent.getActivity(
-            context, base.hashCode(), Intent(context, ViewerActivity::class.java).setData(image),
+            context,
+            base.hashCode(),
+            Intent(context, ViewerActivity::class.java).setData(image),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        context.getSystemService(AlarmManager::class.java)
-            .setAlarmClock(AlarmManager.AlarmClockInfo(at, show), alarmIntent(context, image, base))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                try {
+                    am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
+                } catch (e: SecurityException) {
+                    Timber.w(e, "Exact alarm permission missing; falling back to setAndAllowWhileIdle")
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                }
+            }
+        } catch (t: Throwable) {
+            Timber.e(t, "Failed to schedule reminder for $base at $at")
+        }
         MemoryMeta(context).setReminderAt(base, at)
     }
 
     fun cancel(context: Context, image: Uri, base: String) {
-        context.getSystemService(AlarmManager::class.java).cancel(alarmIntent(context, image, base))
+        context.getSystemService(AlarmManager::class.java)?.cancel(alarmIntent(context, image, base))
         MemoryMeta(context).setReminderAt(base, 0L)
+    }
+
+    @Synchronized
+    fun rearm(context: Context) {
+        val meta = MemoryMeta(context)
+        val pending = meta.reminders()
+        if (pending.isEmpty()) return
+
+        val shots = CaptureStore.listShots(context).associateBy { it.baseName }
+        val now = System.currentTimeMillis()
+
+        for ((base, at) in pending) {
+            val shot = shots[base]
+            if (shot == null) {
+                meta.setReminderAt(base, 0L)
+                continue
+            }
+            if (at <= now) {
+                notify(context, shot.uri, base)
+            } else {
+                schedule(context, shot.uri, base, at)
+            }
+        }
     }
 
     // Same data Uri + class => same PendingIntent, so cancel() finds what schedule() set.
@@ -63,7 +113,7 @@ object Reminders {
     )
 
     internal fun notify(context: Context, image: Uri, base: String) {
-        val nm = context.getSystemService(NotificationManager::class.java)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, context.getString(R.string.notif_channel_reminders), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(
@@ -79,25 +129,100 @@ object Reminders {
             Intent(context, ViewerActivity::class.java).setData(image),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val caption = MemoryMeta(context).caption(base)
-        nm.notify(
-            base.hashCode(),
-            android.app.Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_mic)
-                .setContentTitle(context.getString(R.string.notif_reminder))
-                .setContentText(caption.ifBlank { context.getString(R.string.notif_reminder_body) })
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build(),
+
+        val doneIntent = PendingIntent.getBroadcast(
+            context,
+            base.hashCode() * 31 + 1,
+            Intent(context, ReminderReceiver::class.java)
+                .setAction(ACTION_DONE)
+                .setData(image)
+                .putExtra(EXTRA_BASE, base),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        MemoryMeta(context).setReminderAt(base, 0L)
+        val snoozeIntent = PendingIntent.getBroadcast(
+            context,
+            base.hashCode() * 31 + 2,
+            Intent(context, ReminderReceiver::class.java)
+                .setAction(ACTION_SNOOZE)
+                .setData(image)
+                .putExtra(EXTRA_BASE, base),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        val doneAction = Notification.Action.Builder(
+            null,
+            context.getString(R.string.action_done),
+            doneIntent,
+        ).build()
+        val snoozeAction = Notification.Action.Builder(
+            null,
+            context.getString(R.string.action_snooze_1h),
+            snoozeIntent,
+        ).build()
+
+        val meta = MemoryMeta(context)
+        val caption = meta.caption(base)
+        val text = caption.ifBlank {
+            meta.ocr(base)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        }.ifBlank { context.getString(R.string.notif_reminder_body) }
+
+        val thumbnail = runCatching {
+            context.contentResolver.loadThumbnail(image, Size(512, 512), null)
+        }.getOrNull()
+
+        val publicVersion = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle(context.getString(R.string.notif_reminder))
+            .setContentText(context.getString(R.string.notif_reminder_public))
+            .build()
+
+        val builder = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle(context.getString(R.string.notif_reminder))
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .addAction(doneAction)
+            .addAction(snoozeAction)
+
+        if (thumbnail != null) {
+            builder.setStyle(Notification.BigPictureStyle().bigPicture(thumbnail))
+        }
+
+        nm.notify(base.hashCode(), builder.build())
+        meta.setReminderAt(base, 0L)
     }
 
     class ReminderReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val image = intent.data ?: return
             val base = intent.getStringExtra(EXTRA_BASE) ?: return
-            notify(context, image, base)
+            when (intent.action) {
+                ACTION_DONE -> {
+                    cancel(context, image, base)
+                    context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
+                }
+                ACTION_SNOOZE -> {
+                    schedule(context, image, base, hoursFromNow(1))
+                    context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
+                }
+                else -> notify(context, image, base)
+            }
+        }
+    }
+
+    class BootReceiver : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val pending = goAsync()
+            Thread {
+                try {
+                    rearm(context)
+                } finally {
+                    pending.finish()
+                }
+            }.start()
         }
     }
 }

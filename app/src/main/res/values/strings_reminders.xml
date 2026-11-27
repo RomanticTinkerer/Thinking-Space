@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_done">Done</string>
+    <string name="action_snooze_1h">Snooze 1 hour</string>
+    <string name="notif_reminder_public">1 reminder</string>
+</resources>
