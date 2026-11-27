@@ -55,6 +55,15 @@ class MemoryMeta(context: Context) {
 
     fun clearTranscript(base: String) = prefs.edit().remove("tr:$base").apply()
 
+    /** To-dos ticked off. The to-dos themselves are found in the text each time (see Todos), so only this is stored. */
+    fun doneTodos(base: String): Set<String> = prefs.getStringSet("done:$base", null).orEmpty()
+
+    fun setTodoDone(base: String, item: String, done: Boolean) {
+        val now = if (done) doneTodos(base) + item else doneTodos(base) - item
+        prefs.edit().apply { if (now.isEmpty()) remove("done:$base") else putStringSet("done:$base", now) }.apply()
+    }
+
     fun forget(base: String) = prefs.edit()
-        .remove("cap:$base").remove("pin:$base").remove("rem:$base").remove("ocr5:$base").remove("app:$base").remove("tr:$base").apply()
+        .remove("cap:$base").remove("pin:$base").remove("rem:$base").remove("ocr5:$base").remove("app:$base").remove("tr:$base")
+        .remove("done:$base").apply()
 }

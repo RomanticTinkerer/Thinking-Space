@@ -49,6 +49,9 @@ object CaptureStore {
         /** Package and name of the app it was taken in; empty if unknown. */
         val app: String = "",
         val appLabel: String = "",
+        /** To-dos found in the caption, the text and the transcript, and which of them are ticked off. */
+        val todos: List<String> = emptyList(),
+        val doneTodos: Set<String> = emptySet(),
     )
 
     private val imagesCollection: Uri

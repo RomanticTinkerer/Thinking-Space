@@ -123,6 +123,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.produceState
 import com.openthinking.blankassistant.text.TextAction
 import com.openthinking.blankassistant.text.TextActions
+import com.openthinking.blankassistant.text.Todos
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
@@ -163,6 +166,7 @@ class ViewerActivity : ComponentActivity() {
     private var ocrBusy by mutableStateOf(false)
     private var transcript by mutableStateOf<String?>(null) // null = not written out yet
     private var transcribing by mutableStateOf(false)
+    private var doneTodos by mutableStateOf(emptySet<String>())
     private val asrIo = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -185,6 +189,11 @@ class ViewerActivity : ComponentActivity() {
                     transcript = transcript,
                     transcribing = transcribing,
                     onTranscribe = ::transcribe,
+                    doneTodos = doneTodos,
+                    onTodo = { item, done ->
+                        if (base.isNotEmpty()) meta.setTodoDone(base, item, done)
+                        doneTodos = if (done) doneTodos + item else doneTodos - item
+                    },
                     onReadText = ::readText,
                     onBack = ::finish,
                     onCaption = {
@@ -234,6 +243,7 @@ class ViewerActivity : ComponentActivity() {
                 remindAt = meta.reminderAt(name).takeIf { it > System.currentTimeMillis() } ?: 0L
                 ocrText = meta.ocr(name)
                 transcript = meta.transcript(name)
+                doneTodos = meta.doneTodos(name)
                 if (found != player.loaded) player.load(found)
             }
         }
@@ -369,6 +379,8 @@ private fun ViewerScreen(
     transcript: String?,
     transcribing: Boolean,
     onTranscribe: () -> Unit,
+    doneTodos: Set<String>,
+    onTodo: (String, Boolean) -> Unit,
     onReadText: (force: Boolean) -> Unit,
     onBack: () -> Unit,
     onCaption: (String) -> Unit,
@@ -481,6 +493,25 @@ private fun ViewerScreen(
                             leadingIcon = { Icon(painterResource(action.kind.icon), contentDescription = null, modifier = Modifier.size(18.dp)) },
                             label = { Text(action.label, maxLines = 1) },
                         )
+                    }
+                }
+                // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
+                val todos = remember(caption, ocrText, transcript) { Todos.parse(caption, ocrText.orEmpty(), transcript.orEmpty()) }
+                if (todos.isNotEmpty()) {
+                    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.heightIn(max = 168.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
+                            todos.forEach { item ->
+                                val done = item in doneTodos
+                                Row(Modifier.fillMaxWidth().clickable { onTodo(item, !done) }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = done, onCheckedChange = { onTodo(item, it) })
+                                    Text(
+                                        item,
+                                        textDecoration = if (done) TextDecoration.LineThrough else null,
+                                        color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 if (hasNote) NoteCard(player) { confirmDeleteNote = true } else FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {

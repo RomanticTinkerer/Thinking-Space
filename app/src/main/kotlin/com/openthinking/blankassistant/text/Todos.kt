@@ -1,0 +1,49 @@
+package com.openthinking.blankassistant.text
+
+/**
+ * Finds to-dos in a memory's text (OCR, text note, voice note transcript) with plain rules:
+ * - checkbox lines: "[ ] call the bank", "☐ milk", "- [x] eggs"
+ * - labelled lines: "To do: renew passport", "Task - book tickets", "Reminder: pay rent"
+ * - lines that start like one: "Buy milk", "Remember to call mom", "Don't forget the charger", "Need to…"
+ * - every line under a heading like "To do", "Tasks", "Shopping list" or "Groceries", up to the next blank line
+ *
+ * ponytail: ticked boxes in a screenshot still come out open (what is done is what you tick in the app); English only.
+ */
+object Todos {
+    private val I = RegexOption.IGNORE_CASE
+    private const val BULLET = """(?:[-*•·]|\d{1,2}[.)])?\s*"""
+    private val CHECKBOX = Regex("""^$BULLET(?:\[\s?[xX✓✔]?\s?]|[☐□◯○☑✅✔✓])\s*(.+)$""")
+    private val LABELLED = Regex("""^$BULLET(?:to-?\s?do|task|reminder)\s*[:\-–]\s*(.+)$""", I)
+    private val STARTS_LIKE_ONE = Regex("""^$BULLET((?:buy|pick up|remember to|don'?t forget|need to|have to)\s+\S.*)$""", I)
+    private val HEADING = Regex("""^(?:my\s+)?(?:to-?\s?dos?|todos?|to-?\s?do list|tasks?|checklist|shopping list|grocery list|groceries)\s*:?$""", I)
+    private val STRIP_BULLET = Regex("""^$BULLET""")
+
+    fun parse(vararg texts: String): List<String> {
+        val found = LinkedHashMap<String, String>() // lowercase -> item, keeps the first spelling and the order
+        for (text in texts) {
+            var underHeading = 0 // lines left in a heading's list
+            for (raw in text.lines()) {
+                val line = raw.trim()
+                if (line.isEmpty()) {
+                    underHeading = 0
+                    continue
+                }
+                if (HEADING.matches(line)) {
+                    underHeading = MAX_LIST
+                    continue
+                }
+                val item = CHECKBOX.find(line)?.groupValues?.get(1)
+                    ?: LABELLED.find(line)?.groupValues?.get(1)
+                    ?: STARTS_LIKE_ONE.find(line)?.groupValues?.get(1)
+                    ?: if (underHeading > 0) line.replace(STRIP_BULLET, "") else null
+                if (underHeading > 0) underHeading--
+                val clean = item?.trim()?.trimEnd('.', ',', ';')?.replaceFirstChar { it.uppercase() } ?: continue
+                if (clean.length in 2..MAX_LENGTH && !clean.endsWith("?")) found.putIfAbsent(clean.lowercase(), clean)
+            }
+        }
+        return found.values.toList()
+    }
+
+    private const val MAX_LIST = 25
+    private const val MAX_LENGTH = 120
+}

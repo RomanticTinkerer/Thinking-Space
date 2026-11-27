@@ -29,12 +29,14 @@ Everything lands in the shared `Pictures/OpenThinking Space Screenshots` album (
 | Collections | Pinned and Voice notes filters |
 | Add to calendar | Finds dates, times and places in the text and opens your calendar app with the event filled in. A schedule gives one event per time. Plain rules, no model |
 | Reminders | "Remind me" on any screenshot (notification) |
+| Locations, links, contacts in a capture | Smart chips: tap a link, email, phone number, UPI ID, address, tracking number or one-time code found in the text to open, call, pay, map or copy it |
+| Tasks and action points | To-dos from checklists, "buy…", "remember to…" and lists under a "To do" heading in screenshots, notes and voice notes. Tick them in the viewer or in the To-dos dock |
 | Voice transcription | On-device Whisper (base.en). Voice notes are written out as text, searchable, with Copy in the viewer |
 | Share to Essential Space | "Share to Thinking Space" saves text, links, images and audio (chat voice messages too) |
 | Quick note, voice memo | "New note" and mic buttons on the home screen, plus launcher shortcuts and a Quick Settings tile (Voice memo) |
 | Share, multi-select | Share, long-press to pin or delete several |
 
-Not here yet: AI summaries and task extraction, transcription in languages other than English, OCR in languages other than English, widgets and backup. They need a model, and the aim is to add them on-device or not at all.
+Not here yet: AI summaries, transcription in languages other than English, OCR in languages other than English, widgets and backup. They need a model, and the aim is to add them on-device or not at all.
 
 ## Build
 

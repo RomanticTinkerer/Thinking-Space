@@ -34,6 +34,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -135,6 +136,14 @@ import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.ui.OtsTheme
+import com.openthinking.blankassistant.text.Todos
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -144,7 +153,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Home screen: your memories (screenshots with optional voice notes and text notes) as a spacious
  * Material 3 grid in the wallpaper's colours. Search the text notes, filter by pinned / voice note,
- * long-press to select several. Tap to open [ViewerActivity].
+ * long-press to select several. Tap to open [ViewerActivity]. A dock at the bottom switches to the
+ * To-dos found in all of them.
  */
 class GalleryActivity : ComponentActivity() {
 
@@ -212,6 +222,12 @@ class GalleryActivity : ComponentActivity() {
                     },
                     onSetDefault = role::launch,
                     onSetup = { startActivity(Intent(this, MainActivity::class.java)) },
+                    onTodo = { shot, item, done ->
+                        MemoryMeta(this).setTodoDone(shot.baseName, item, done)
+                        shots = shots?.map {
+                            if (it.baseName == shot.baseName) it.copy(doneTodos = if (done) it.doneTodos + item else it.doneTodos - item) else it
+                        }
+                    },
                 )
             }
         }
@@ -250,7 +266,8 @@ class GalleryActivity : ComponentActivity() {
                     transcript = meta.transcript(it.baseName).orEmpty(),
                     app = app,
                     appLabel = if (app.isEmpty()) "" else label(app),
-                )
+                    doneTodos = meta.doneTodos(it.baseName),
+                ).withTodos()
             }
         runOnUiThread { if (!isDestroyed) shots = list }
         scanText(list)
@@ -278,7 +295,7 @@ class GalleryActivity : ComponentActivity() {
                             bitmap.recycle()
                             meta.setOcr(shot.baseName, text)
                             runOnUiThread {
-                                shots = shots?.map { if (it.baseName == shot.baseName) it.copy(ocrText = text) else it }
+                                shots = shots?.map { if (it.baseName == shot.baseName) it.copy(ocrText = text).withTodos() else it }
                             }
                         }
                         runOnUiThread { unscanned = todo.size - i - 1 }
@@ -312,7 +329,7 @@ class GalleryActivity : ComponentActivity() {
                         val text = runCatching { transcriber.transcribe(this, shot.noteUri!!) }.getOrNull().orEmpty()
                         meta.setTranscript(shot.baseName, text)
                         runOnUiThread {
-                            shots = shots?.map { if (it.baseName == shot.baseName) it.copy(transcript = text) else it }
+                            shots = shots?.map { if (it.baseName == shot.baseName) it.copy(transcript = text).withTodos() else it }
                             untranscribed = todo.size - i - 1
                         }
                     }
@@ -338,6 +355,11 @@ class GalleryActivity : ComponentActivity() {
 }
 
 private const val EXTRA_NEW_NOTE = "new_note"
+
+private fun Shot.withTodos() = copy(todos = Todos.parse(caption, ocrText, transcript))
+
+/** The two parts of the home screen, switched by the dock at the bottom. */
+private enum class Section { Memories, Todos }
 
 /** One tab: All, Pinned, Voice notes, and (if switched on) one per app the screenshots were taken in. */
 private class Tab(val key: String, val label: String, val icon: ImageVector)
@@ -371,7 +393,10 @@ private fun GalleryScreen(
     onPin: (List<Shot>, Boolean) -> Unit,
     onSetDefault: () -> Unit,
     onSetup: () -> Unit,
+    onTodo: (Shot, String, Boolean) -> Unit,
 ) {
+    var section by rememberSaveable { mutableStateOf(Section.Memories) }
+    val openTodos = shots.orEmpty().sumOf { s -> s.todos.count { it !in s.doneTodos } }
     // Long-press a card to start selecting; while anything is selected, taps toggle cards.
     var selected by remember { mutableStateOf(emptySet<Uri>()) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -414,14 +439,26 @@ private fun GalleryScreen(
         floatingActionButton = {
             AnimatedVisibility(visible = !selecting, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SmallFloatingActionButton(onClick = onMemo) {
-                        Icon(Icons.Rounded.Mic, contentDescription = "Record a voice memo")
+                    if (section == Section.Memories) {
+                        SmallFloatingActionButton(onClick = onMemo) {
+                            Icon(Icons.Rounded.Mic, contentDescription = "Record a voice memo")
+                        }
                     }
                     ExtendedFloatingActionButton(onClick = { onNoteOpen(true) }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null)
+                        Icon(if (section == Section.Todos) Icons.Rounded.Checklist else Icons.Rounded.Edit, contentDescription = null)
                         Spacer(Modifier.width(12.dp))
-                        Text("New note")
+                        Text(if (section == Section.Todos) "New to-do" else "New note")
                     }
+                }
+            }
+        },
+        bottomBar = {
+            AnimatedVisibility(visible = !selecting, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Box(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 4.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Dock(section, openTodos) { section = it; selected = emptySet() }
                 }
             }
         },
@@ -481,6 +518,7 @@ private fun GalleryScreen(
     ) { padding ->
         when {
             shots == null -> Unit
+            section == Section.Todos -> TodoList(shots, loadThumb, padding, onOpen, onTodo)
             shots.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
@@ -509,7 +547,7 @@ private fun GalleryScreen(
                     start = 20.dp,
                     end = 20.dp,
                     top = 4.dp,
-                    bottom = padding.calculateBottomPadding() + 120.dp,
+                    bottom = padding.calculateBottomPadding() + 96.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalItemSpacing = 14.dp,
@@ -630,19 +668,23 @@ private fun GalleryScreen(
         var text by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { onNoteOpen(false) },
-            title = { Text("New note") },
+            title = { Text(if (section == Section.Todos) "New to-do" else "New note") },
             text = {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Write or paste anything") },
+                    placeholder = { Text(if (section == Section.Todos) "One to-do per line" else "Write or paste anything") },
                     minLines = 4,
                     maxLines = 10,
                 )
             },
             confirmButton = {
-                TextButton(enabled = text.isNotBlank(), onClick = { onNote(text); onNoteOpen(false) }) { Text("Save") }
+                TextButton(enabled = text.isNotBlank(), onClick = {
+                    // Saved as a note card under a "To do" heading, so every line turns into a to-do.
+                    onNote(if (section == Section.Todos) "To do\n${text.trim()}" else text)
+                    onNoteOpen(false)
+                }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { onNoteOpen(false) }) { Text("Cancel") } },
         )
@@ -662,6 +704,118 @@ private fun GalleryScreen(
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Floating pill at the bottom: Memories | To-dos (with how many are still open). */
+@Composable
+private fun Dock(section: Section, openTodos: Int, onSection: (Section) -> Unit) {
+    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 6.dp, tonalElevation = 3.dp) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ToggleButton(checked = section == Section.Memories, onCheckedChange = { onSection(Section.Memories) }) {
+                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Memories")
+            }
+            ToggleButton(checked = section == Section.Todos, onCheckedChange = { onSection(Section.Todos) }) {
+                Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (openTodos > 0) "To-dos \u00b7 $openTodos" else "To-dos")
+            }
+        }
+    }
+}
+
+/**
+ * Every to-do found in the memories, grouped by the memory it came from (tap the header to open it).
+ * Memories with open items come first; ticked items sink to the bottom of their group.
+ */
+@Composable
+private fun TodoList(
+    shots: List<Shot>,
+    loadThumb: suspend (Uri) -> ImageBitmap?,
+    padding: PaddingValues,
+    onOpen: (Shot) -> Unit,
+    onTodo: (Shot, String, Boolean) -> Unit,
+) {
+    val groups = shots.filter { it.todos.isNotEmpty() }.sortedBy { s -> s.todos.all { it in s.doneTodos } } // stable: newest first within each
+    val open = groups.sumOf { s -> s.todos.count { it !in s.doneTodos } }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = padding.calculateTopPadding() + 8.dp,
+            bottom = padding.calculateBottomPadding() + 96.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Text("To-dos", style = MaterialTheme.typography.displaySmall)
+                Text(
+                    when {
+                        groups.isEmpty() -> "Nothing yet"
+                        open == 0 -> "All done"
+                        else -> "$open open"
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (groups.isEmpty()) {
+            item {
+                Text(
+                    "Checklists, \u201cbuy\u2026\u201d, \u201cremember to\u2026\u201d and lines under a \u201cTo do\u201d heading in your screenshots, notes and voice notes show up here.",
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 12.dp),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(groups, key = { it.uri.toString() }) { shot ->
+            Card(
+                modifier = Modifier.fillMaxWidth().animateItem(),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onOpen(shot) }.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val thumb by produceState<ImageBitmap?>(null, shot.uri) { value = loadThumb(shot.uri) }
+                    Box(Modifier.size(44.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                        thumb?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    }
+                    Text(
+                        shot.caption.lineSequence().firstOrNull { it.isNotBlank() } ?: shot.appLabel.ifEmpty { "Screenshot" },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Column(Modifier.padding(bottom = 8.dp)) {
+                    shot.todos.sortedBy { it in shot.doneTodos }.forEach { item ->
+                        val done = item in shot.doneTodos
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onTodo(shot, item, !done) }.padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = done, onCheckedChange = { onTodo(shot, item, it) })
+                            Text(
+                                item,
+                                style = MaterialTheme.typography.bodyLarge,
+                                textDecoration = if (done) TextDecoration.LineThrough else null,
+                                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
