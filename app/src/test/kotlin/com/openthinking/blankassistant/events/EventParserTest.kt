@@ -31,4 +31,9 @@ class EventParserTest {
     @Test fun dateWithoutTimeIsAllDay() = assertTrue(parse("Hackathon\nNov 14 - 16").single().allDay)
 
     @Test fun lonelyTimeIsNotAnEvent() = assertTrue(parse("call the bank 5:30 PM").isEmpty())
+
+    @Test fun syllabusKeepsEveryDate() {
+        val text = (1..15).joinToString("\n") { "Quiz $it due Dec $it, 2026" }
+        assertEquals(15, parse(text).size)
+    }
 }

@@ -264,7 +264,7 @@ object EventParser {
                 out.putIfAbsent("$start-$end", CalendarEvent(title(lines, spans, c.line, day.line), start, end, false, where(lines, day.line, c.line), notes))
             }
         }
-        return (out.values + soon).sortedBy { it.start }.take(10)
+        return (out.values + soon).sortedBy { it.start }.take(40) // more than 3 opens a review sheet, so a syllabus can come through whole
     }
 
     /** "9:41 5G 100", "7:33 Mon, 9 Nov": a clock and a few short words or numbers, nothing like "7:30 PM". */
