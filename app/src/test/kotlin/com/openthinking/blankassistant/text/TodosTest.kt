@@ -1,6 +1,7 @@
 package com.openthinking.blankassistant.text
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,6 +45,26 @@ class TodosTest {
         val split = Todos.split(listOf(note), note)
         assertEquals(listOf("Buy milk", "Pay rent"), split.direct)
         assertTrue(split.suggested.isEmpty())
+    }
+
+    private val zone = java.time.ZoneId.of("Asia/Kolkata")
+    private val now = java.time.LocalDateTime.of(2026, 11, 7, 12, 0).atZone(zone).toInstant().toEpochMilli() // a Saturday
+
+    // A date with no time means the start of that day in the local zone.
+    private fun allDay(month: Int, day: Int) =
+        java.time.LocalDate.of(2026, month, day).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    @Test fun dueFromWeekday() {
+        assertEquals(allDay(11, 13), Todos.due("Submit essay by Friday", now, zone))
+        assertEquals(allDay(11, 13), Todos.due("Pay rent by Friday", now, zone)) // no cue word of its own
+    }
+
+    @Test fun dueFromDate() {
+        assertEquals(allDay(12, 5), Todos.due("Pay rent on 5 Dec", now, zone))
+    }
+
+    @Test fun noDateMeansNoDue() {
+        assertNull(Todos.due("Buy milk", now, zone))
     }
 
     @Test fun splitWithEmptyInputs() {

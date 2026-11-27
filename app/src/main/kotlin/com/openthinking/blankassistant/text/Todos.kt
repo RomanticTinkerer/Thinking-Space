@@ -56,6 +56,18 @@ object Todos {
         return Split(directItems, suggested)
     }
 
+    /**
+     * When the to-do's own words say it is due, or null. A date with no time means the start of that day here
+     * (calendar all-day events are stored as UTC midnight, which would be the wrong day west of UTC).
+     * The added "due" is the cue EventParser needs before it trusts words like "Friday".
+     */
+    fun due(item: String, now: Long, zone: java.time.ZoneId): Long? {
+        val e = com.openthinking.blankassistant.events.EventParser.parse("due $item", now, zone, dayFirst = true).firstOrNull() ?: return null
+        if (!e.allDay) return e.start
+        val day = java.time.Instant.ofEpochMilli(e.start).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+        return day.atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+
     private const val MAX_LIST = 25
     private const val MAX_LENGTH = 120
 }
