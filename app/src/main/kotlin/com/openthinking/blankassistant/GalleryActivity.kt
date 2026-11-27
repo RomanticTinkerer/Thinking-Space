@@ -135,7 +135,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openthinking.blankassistant.asr.Transcriber
-import com.openthinking.blankassistant.ocr.TextReader
 import com.openthinking.blankassistant.reminder.Reminders
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
@@ -143,6 +142,7 @@ import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.storage.MemoryRow
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.text.Todos
+import com.openthinking.blankassistant.work.Processor
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -172,6 +172,7 @@ class GalleryActivity : ComponentActivity() {
     private val ocrIo = Executors.newSingleThreadExecutor()
     private val scanning = AtomicBoolean(false)
     private val asrIo = Executors.newSingleThreadExecutor() // speech to text is slow and heavy; its own lane
+    private val transcribing = AtomicBoolean(false)
     private var shots by mutableStateOf<List<Shot>?>(null)
     private var isDefault by mutableStateOf(true)
     private var unscanned by mutableIntStateOf(0)
@@ -337,8 +338,8 @@ class GalleryActivity : ComponentActivity() {
     }
 
     /**
-     * Reads the text of every screenshot that has not been scanned yet, newest first, one at a time.
-     * Results land in [MemoryMeta] so search can use them. Skipped if a scan is already running;
+     * Reads the text of every screenshot that has not been scanned yet, newest first, one at a time (see [Processor]).
+     * Results land in [MemoryMeta] so search can use them. Skipped if this screen already has a scan going;
      * the next reload picks up whatever is left.
      */
     private fun scanText(list: List<Shot>) {
@@ -348,19 +349,10 @@ class GalleryActivity : ComponentActivity() {
         runOnUiThread { unscanned = todo.size }
         ocrIo.execute {
             try {
-                TextReader(this).use { reader ->
-                    todo.forEachIndexed { i, shot ->
-                        if (isDestroyed) return@use
-                        // A screenshot we could not decode stays unscanned and is retried next time.
-                        TextReader.decode(this, shot.uri)?.let { bitmap ->
-                            val text = reader.read(bitmap)
-                            bitmap.recycle()
-                            meta.setOcr(shot.baseName, text)
-                            runOnUiThread {
-                                shots = shots?.map { if (it.baseName == shot.baseName) it.copy(ocrText = text).withTodos() else it }
-                            }
-                        }
-                        runOnUiThread { unscanned = todo.size - i - 1 }
+                Processor.readText(this, todo, wait = true, stop = { isDestroyed }) { shot, text, left ->
+                    runOnUiThread {
+                        if (text != null) shots = shots?.map { if (it.baseName == shot.baseName) it.copy(ocrText = text).withTodos() else it }
+                        unscanned = left
                     }
                 }
             } finally {
@@ -371,33 +363,25 @@ class GalleryActivity : ComponentActivity() {
     }
 
     /**
-     * Turns every voice note that has no transcript yet into text, newest first, one at a time, on the phone.
-     * The speech model is big, so it is loaded only while there is something to do. Skipped if a run is
-     * already going; the next reload picks up what is left.
+     * Turns every voice note that has no transcript yet into text, newest first, one at a time, on the phone
+     * (see [Processor]). Skipped if this screen already has a run going; the next reload picks up what is left.
      */
     private fun transcribeNotes(list: List<Shot>) {
         if (!Transcriber.enabled(this)) return
         val meta = MemoryMeta(this)
         val todo = list.filter { it.noteUri != null && meta.transcript(it.baseName) == null }
-        if (todo.isEmpty() || !Transcriber.running.compareAndSet(false, true)) return
+        if (todo.isEmpty() || !transcribing.compareAndSet(false, true)) return
         runOnUiThread { untranscribed = todo.size }
         asrIo.execute {
             try {
-                Transcriber.open(this)?.use { transcriber ->
-                    todo.forEachIndexed { i, shot ->
-                        if (isDestroyed) return@use
-                        // ponytail: audio that cannot be decoded is stored as silent so it is not retried on every
-                        // launch (and the model reloaded each time); the viewer has a Retry button.
-                        val text = runCatching { transcriber.transcribe(this, shot.noteUri!!) }.getOrNull().orEmpty()
-                        meta.setTranscript(shot.baseName, text)
-                        runOnUiThread {
-                            shots = shots?.map { if (it.baseName == shot.baseName) it.copy(transcript = text).withTodos() else it }
-                            untranscribed = todo.size - i - 1
-                        }
+                Processor.transcribe(this, todo, wait = true, stop = { isDestroyed }) { shot, text, left ->
+                    runOnUiThread {
+                        if (text != null) shots = shots?.map { if (it.baseName == shot.baseName) it.copy(transcript = text).withTodos() else it }
+                        untranscribed = left
                     }
                 }
             } finally {
-                Transcriber.running.set(false)
+                transcribing.set(false)
                 runOnUiThread { untranscribed = 0 }
             }
         }

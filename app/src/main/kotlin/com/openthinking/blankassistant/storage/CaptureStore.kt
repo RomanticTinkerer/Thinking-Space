@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.openthinking.blankassistant.work.ProcessJob
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
@@ -297,6 +298,7 @@ object CaptureStore {
                 null,
                 null,
             )
+            ProcessJob.schedule(context) // reads its text or voice note a few seconds from now
             uri
         } catch (e: IOException) {
             Timber.e(e, "Failed to write $uri")

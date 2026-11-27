@@ -296,7 +296,7 @@ class ViewerActivity : ComponentActivity() {
     private fun transcribe() {
         val noteUri = note
         if (transcribing || base.isEmpty() || noteUri == null) return
-        if (!Transcriber.running.compareAndSet(false, true)) {
+        if (!Transcriber.busy.tryAcquire()) {
             Toast.makeText(this, R.string.msg_transcribe_busy, Toast.LENGTH_SHORT).show()
             return
         }
@@ -309,7 +309,7 @@ class ViewerActivity : ComponentActivity() {
                 Timber.e(e, "Transcription failed")
                 null // the Retry button stays available
             } finally {
-                Transcriber.running.set(false)
+                Transcriber.busy.release()
             }
             if (text != null) meta.setTranscript(name, text)
             runOnUiThread {

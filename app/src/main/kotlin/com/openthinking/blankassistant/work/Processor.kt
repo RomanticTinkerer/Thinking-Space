@@ -1,0 +1,86 @@
+package com.openthinking.blankassistant.work
+
+import android.content.Context
+import com.openthinking.blankassistant.asr.Transcriber
+import com.openthinking.blankassistant.ocr.TextReader
+import com.openthinking.blankassistant.storage.CaptureStore.Shot
+import com.openthinking.blankassistant.storage.MemoryMeta
+import java.util.concurrent.Semaphore
+
+/**
+ * The two slow background queues, shared by the gallery and [ProcessJob]: reading the text in screenshots
+ * and turning voice notes into text. Each queue has one lane (a one-permit semaphore), so OCR or Whisper
+ * never runs twice at once, whoever asks.
+ *
+ * Both calls block the calling thread. They go through [list] newest first, one item at a time, and skip
+ * anything that got done meanwhile (by the capture session, or by another caller that held the lane first).
+ * [step] hears about every item: its text (null if it could not be read) and how many are left.
+ * They return false if they gave up early ([stop] said so, or the lane was busy and [wait] was false),
+ * true when the list is done.
+ */
+object Processor {
+    private val ocrLane = Semaphore(1)
+
+    fun readText(
+        context: Context,
+        list: List<Shot>,
+        wait: Boolean,
+        stop: () -> Boolean,
+        step: (Shot, String?, Int) -> Unit = { _, _, _ -> },
+    ): Boolean {
+        val meta = MemoryMeta(context)
+        return drain(ocrLane, wait, list, stop, step, { meta.ocr(it.baseName) }, { TextReader(context) }) { reader, shot ->
+            // A screenshot we could not decode stays unscanned and is retried next time.
+            TextReader.decode(context, shot.uri)?.let { bitmap ->
+                reader.read(bitmap).also {
+                    bitmap.recycle()
+                    meta.setOcr(shot.baseName, it)
+                }
+            }
+        }
+    }
+
+    /** Shots without a voice note are skipped. The Whisper model is loaded only once there is a note to do. */
+    fun transcribe(
+        context: Context,
+        list: List<Shot>,
+        wait: Boolean,
+        stop: () -> Boolean,
+        step: (Shot, String?, Int) -> Unit = { _, _, _ -> },
+    ): Boolean {
+        val meta = MemoryMeta(context)
+        val notes = list.filter { it.noteUri != null }
+        return drain(Transcriber.busy, wait, notes, stop, step, { meta.transcript(it.baseName) }, { Transcriber.open(context) }) { t, shot ->
+            // ponytail: audio that cannot be decoded is stored as silent so it is not retried on every
+            // launch (and the model reloaded each time); the viewer has a Retry button.
+            runCatching { t.transcribe(context, shot.noteUri!!) }.getOrNull().orEmpty().also { meta.setTranscript(shot.baseName, it) }
+        }
+    }
+
+    private fun <M : AutoCloseable> drain(
+        lane: Semaphore,
+        wait: Boolean,
+        list: List<Shot>,
+        stop: () -> Boolean,
+        step: (Shot, String?, Int) -> Unit,
+        known: (Shot) -> String?,
+        open: () -> M?,
+        work: (M, Shot) -> String?,
+    ): Boolean {
+        // Uninterruptible: the gallery shuts its executors down with shutdownNow, and an InterruptedException there would crash the app.
+        if (wait) lane.acquireUninterruptibly() else if (!lane.tryAcquire()) return false
+        var model: M? = null
+        try {
+            list.forEachIndexed { i, shot ->
+                if (stop()) return false
+                // The model is opened on the first item that needs it and closed when the run ends (it can be big).
+                val text = known(shot) ?: work(model ?: open()?.also { model = it } ?: return true, shot)
+                step(shot, text, list.size - i - 1)
+            }
+            return true
+        } finally {
+            model?.close()
+            lane.release()
+        }
+    }
+}

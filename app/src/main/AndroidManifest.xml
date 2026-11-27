@@ -147,6 +147,12 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Reads text and transcribes voice notes a few seconds after a save (work/ProcessJob.kt). -->
+        <service
+            android:name=".work.ProcessJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Required by the voice-interaction metadata on some Android versions. -->
         <service
             android:name=".StubRecognitionService"

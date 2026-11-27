@@ -79,8 +79,8 @@ class Transcriber private constructor(
         fun enabled(context: Context): Boolean =
             context.getSharedPreferences("app", Context.MODE_PRIVATE).getBoolean(PREF_KEY, true)
 
-        /** Only one run at a time process-wide: the model needs a few hundred MB of RAM. */
-        val running = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** Only one run at a time process-wide: the model needs a few hundred MB of RAM. Take it before [open], release after [close]. */
+        val busy = java.util.concurrent.Semaphore(1)
 
         private const val WINDOW = 512 // Silero's frame at 16 kHz
         private const val MIN_CHUNK = PcmDecoder.RATE / 10
