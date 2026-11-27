@@ -54,6 +54,7 @@ class RepeatTest {
     @Test fun parseNames() {
         assertEquals(Rule.WEEKLY, Repeat.parse("WEEKLY"))
         assertEquals(Rule.MONTHLY, Repeat.parse("monthly"))
+        assertEquals(Rule.MONTHLY, Repeat.parse("MONTHLY@1769817600000")) // stored with the series start
         assertNull(Repeat.parse(null))
         assertNull(Repeat.parse("hourly"))
     }

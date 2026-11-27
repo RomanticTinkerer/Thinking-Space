@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.text.format.DateUtils
 import android.util.Size
+import java.time.ZoneId
 import java.util.Calendar
 import timber.log.Timber
 import com.openthinking.blankassistant.R
@@ -23,13 +24,14 @@ import com.openthinking.blankassistant.storage.MemoryMeta
 
 /**
  * "Remind me about this screenshot": one alarm per screenshot, set like a clock alarm (exact, shown in the
- * status bar, fires in Doze), that posts an actionable notification.
+ * status bar, fires in Doze), that posts an actionable notification. A repeating one books its next time as it fires.
  */
 object Reminders {
     private const val CHANNEL_ID = "alarms" // "reminders" was a quiet channel; sound can't be changed on an existing one
     private const val EXTRA_BASE = "base"
     const val ACTION_DONE = "com.openthinking.blankassistant.reminder.ACTION_DONE"
     const val ACTION_SNOOZE = "com.openthinking.blankassistant.reminder.ACTION_SNOOZE"
+    private const val ACTION_SNOOZED = "com.openthinking.blankassistant.reminder.ACTION_SNOOZED"
 
     fun hoursFromNow(h: Int) = System.currentTimeMillis() + h * DateUtils.HOUR_IN_MILLIS
 
@@ -47,12 +49,16 @@ object Reminders {
     }
 
     fun schedule(context: Context, image: Uri, base: String, at: Long) {
+        setAlarm(context, image, base, at, alarmIntent(context, image, base))
+        MemoryMeta(context).setReminderAt(base, at)
+    }
+
+    private fun setAlarm(context: Context, image: Uri, base: String, at: Long, pi: PendingIntent) {
         val am = context.getSystemService(AlarmManager::class.java)
         if (am == null) {
             Timber.e("AlarmManager unavailable; cannot schedule reminder for $base")
             return
         }
-        val pi = alarmIntent(context, image, base)
         val show = PendingIntent.getActivity(
             context,
             base.hashCode(),
@@ -73,11 +79,11 @@ object Reminders {
         } catch (t: Throwable) {
             Timber.e(t, "Failed to schedule reminder for $base at $at")
         }
-        MemoryMeta(context).setReminderAt(base, at)
     }
 
     fun cancel(context: Context, image: Uri, base: String) {
         context.getSystemService(AlarmManager::class.java)?.cancel(alarmIntent(context, image, base))
+        cancelSnoozed(context, image, base)
         MemoryMeta(context).setReminderAt(base, 0L)
     }
 
@@ -97,18 +103,45 @@ object Reminders {
                 continue
             }
             if (at <= now) {
-                notify(context, shot.uri, base)
+                fire(context, shot.uri, base) // once, even if several repeats were missed
             } else {
                 schedule(context, shot.uri, base, at)
             }
         }
     }
 
-    // Same data Uri + class => same PendingIntent, so cancel() finds what schedule() set.
-    private fun alarmIntent(context: Context, image: Uri, base: String): PendingIntent = PendingIntent.getBroadcast(
+    /** The reminder's own time came: show it, then book the next one if it repeats. */
+    @Synchronized
+    private fun fire(context: Context, image: Uri, base: String) {
+        val meta = MemoryMeta(context)
+        val at = meta.reminderAt(base)
+        val rule = meta.repeat(base)
+        val now = System.currentTimeMillis()
+        // rearm() and a late alarm can both arrive for one time. The first moved the series on, so skip the second.
+        if (rule != null && at > now) return
+        notify(context, image, base)
+        // Count from the series' first time (or the booked one), never from now, so a late alarm does not shift it
+        // and a monthly 31st comes back to the 31st after February.
+        if (rule != null && at > 0L) {
+            schedule(context, image, base, Repeat.next(meta.repeatFrom(base) ?: at, rule, ZoneId.systemDefault(), now))
+        } else {
+            meta.setReminderAt(base, 0L)
+        }
+    }
+
+    // A repeating reminder's snooze gets its own alarm, so the next repeat stays booked.
+    // ponytail: that one-off snooze is not saved, so a reboot drops it (the series survives); save its time if that matters.
+    private fun snoozedIntent(context: Context, image: Uri, base: String) = alarmIntent(context, image, base, ACTION_SNOOZED)
+
+    private fun cancelSnoozed(context: Context, image: Uri, base: String) {
+        context.getSystemService(AlarmManager::class.java)?.cancel(snoozedIntent(context, image, base))
+    }
+
+    // Same data Uri + class + action => same PendingIntent, so cancel() finds what schedule() set.
+    private fun alarmIntent(context: Context, image: Uri, base: String, action: String? = null): PendingIntent = PendingIntent.getBroadcast(
         context,
         base.hashCode(),
-        Intent(context, ReminderReceiver::class.java).setData(image).putExtra(EXTRA_BASE, base),
+        Intent(context, ReminderReceiver::class.java).setAction(action).setData(image).putExtra(EXTRA_BASE, base),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -192,7 +225,6 @@ object Reminders {
         }
 
         nm.notify(base.hashCode(), builder.build())
-        meta.setReminderAt(base, 0L)
     }
 
     class ReminderReceiver : BroadcastReceiver() {
@@ -201,14 +233,23 @@ object Reminders {
             val base = intent.getStringExtra(EXTRA_BASE) ?: return
             when (intent.action) {
                 ACTION_DONE -> {
-                    cancel(context, image, base)
+                    val meta = MemoryMeta(context)
+                    meta.setHandled(base, System.currentTimeMillis())
+                    // Done on a repeating reminder keeps the next one booked.
+                    if (meta.repeat(base) == null) cancel(context, image, base) else cancelSnoozed(context, image, base)
                     context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
                 }
                 ACTION_SNOOZE -> {
-                    schedule(context, image, base, hoursFromNow(1))
+                    val at = hoursFromNow(1)
+                    if (MemoryMeta(context).repeat(base) == null) {
+                        schedule(context, image, base, at)
+                    } else {
+                        setAlarm(context, image, base, at, snoozedIntent(context, image, base))
+                    }
                     context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
                 }
-                else -> notify(context, image, base)
+                ACTION_SNOOZED -> notify(context, image, base)
+                else -> fire(context, image, base)
             }
         }
     }

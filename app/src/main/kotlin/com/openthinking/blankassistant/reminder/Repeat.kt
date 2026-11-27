@@ -28,5 +28,5 @@ object Repeat {
     }
 
     /** A saved rule name back to a [Rule]; null for none or one we don't know. */
-    fun parse(name: String?): Rule? = Rule.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    fun parse(name: String?): Rule? = name?.substringBefore('@')?.let { n -> Rule.entries.firstOrNull { it.name.equals(n, ignoreCase = true) } }
 }

@@ -18,11 +18,15 @@ class LegacyMetaTest {
         "done:Screenshot1" to setOf("buy milk", "call mum"),
         "kept:Screenshot1" to setOf("check mail"),
         "dis:Screenshot1" to setOf("not a task"),
+        "hand:Screenshot1" to 1_700_000_100_000L,
+        "rep:Screenshot1" to "WEEKLY",
         "ocr5:Screenshot2" to "",
         "ocr4:Screenshot3" to "only stale",
         "pin:Screenshot4" to "yes", // wrong type
         "cap:Screenshot4" to 42, // wrong type
         "rem:Screenshot4" to "soon", // wrong type
+        "hand:Screenshot4" to "yes", // wrong type
+        "rep:Screenshot4" to 7, // wrong type
         "what:Screenshot4" to "unknown key",
         "nocolon" to "ignored",
     )
@@ -42,6 +46,8 @@ class LegacyMetaTest {
                 done = setOf("buy milk", "call mum"),
                 kept = setOf("check mail"),
                 dismissed = setOf("not a task"),
+                handledAt = 1_700_000_100_000L,
+                repeat = "WEEKLY",
             ),
             rows["Screenshot1"],
         )
@@ -78,5 +84,14 @@ class LegacyMetaTest {
             LegacyMeta.merge(local, backup),
         )
         assertEquals(backup, LegacyMeta.merge(null, backup))
+    }
+
+    @Test
+    fun handledAndRepeatLocalWins() {
+        val backup = MemoryRow("S", handledAt = 9L, repeat = "YEARLY")
+        assertEquals(backup, LegacyMeta.merge(MemoryRow("S"), backup))
+        val local = MemoryRow("S", handledAt = 3L, repeat = "DAILY")
+        assertEquals(local, LegacyMeta.merge(local, backup))
+        assertEquals(local, LegacyMeta.merge(local, MemoryRow("S")))
     }
 }

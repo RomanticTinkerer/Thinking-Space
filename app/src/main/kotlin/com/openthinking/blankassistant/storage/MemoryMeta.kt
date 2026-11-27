@@ -2,9 +2,12 @@ package com.openthinking.blankassistant.storage
 
 import android.content.Context
 import android.database.Cursor
+import com.openthinking.blankassistant.reminder.Repeat
+import com.openthinking.blankassistant.reminder.Rule
 
 /**
- * Per-screenshot extras that MediaStore has no place for: a text note, a pin, a reminder time, the OCR text and the voice note's transcript.
+ * Per-screenshot extras that MediaStore has no place for: a text note, a pin, a reminder time, the OCR text, the voice note's transcript,
+ * when it was marked handled and how its reminder repeats.
  * Keyed by the screenshot's base name (`Screenshot<N>`), which is unique inside the album. Stored in [MemoryDb].
  */
 class MemoryMeta(context: Context) {
@@ -32,6 +35,21 @@ class MemoryMeta(context: Context) {
     fun reminderAt(base: String): Long = read(base, "remind_at") { it.getLong(0) } ?: 0L
 
     fun setReminderAt(base: String, at: Long) = write(base, "remind_at", at.coerceAtLeast(0L))
+
+    /** When it was marked handled (epoch millis), or 0. */
+    fun handledAt(base: String): Long = read(base, "handled_at") { it.getLong(0) } ?: 0L
+
+    /** 0 clears it. */
+    fun setHandled(base: String, at: Long) = write(base, "handled_at", at.coerceAtLeast(0L))
+
+    /** How the reminder repeats, or null. */
+    fun repeat(base: String): Rule? = Repeat.parse(read(base, "repeat") { it.getString(0) })
+
+    /** The first time of the series, which every repeat is counted from (so a monthly 31st comes back after February). */
+    fun repeatFrom(base: String): Long? = read(base, "repeat") { it.getString(0) }?.substringAfter('@', "")?.toLongOrNull()
+
+    /** Stored as "MONTHLY@<first time>" so backups carry both in one value. */
+    fun setRepeat(base: String, rule: Rule?, from: Long) = write(base, "repeat", rule?.let { "${it.name}@$from" })
 
     /** All pending reminders: base name to scheduled epoch millis. */
     fun reminders(): Map<String, Long> = db.rawQuery("SELECT base, remind_at FROM memory WHERE remind_at > 0", null).use { c ->
@@ -112,7 +130,7 @@ class MemoryMeta(context: Context) {
             }
         }
         val rows = HashMap<String, MemoryRow>()
-        db.rawQuery("SELECT base, caption, pinned, remind_at, ocr, app, transcript FROM memory", null).use { c ->
+        db.rawQuery("SELECT base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat FROM memory", null).use { c ->
             fun str(i: Int) = if (c.isNull(i)) null else c.getString(i)
             while (c.moveToNext()) {
                 val base = c.getString(0)
@@ -127,6 +145,8 @@ class MemoryMeta(context: Context) {
                     done[base].orEmpty(),
                     kept[base].orEmpty(),
                     dismissed[base].orEmpty(),
+                    c.getLong(7),
+                    str(8),
                 )
             }
         }
