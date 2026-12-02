@@ -62,4 +62,19 @@ class EventFormatTest {
         assertEquals("30 days before", o.label)
         assertEquals(LocalDateTime.of(2026, 11, 20, 9, 0), java.time.Instant.ofEpochMilli(o.at).atZone(zone).toLocalDateTime())
     }
+
+    @Test fun whenTextShowsSourceAndLocalTimeWhenZoneDiffers() {
+        val text = parse("Call at 3 PM EST\nNov 14, 2026").whenText(zone, Locale.ENGLISH).replace('\u202f', ' ')
+        assertEquals("Sat, 14 Nov \u00b7 3:00 PM EST (1:30 AM IST)", text)
+    }
+
+    @Test fun whenTextOmitsDuplicateZoneWhenSameAsLocal() {
+        val text = parse("Call at 10:30 IST\nNov 14, 2026").whenText(zone, Locale.ENGLISH).replace('\u202f', ' ')
+        assertEquals("Sat, 14 Nov \u00b7 10:30 AM", text)
+    }
+
+    @Test fun whenTextShowsOffsetZoneAndLocalTime() {
+        val text = parse("Sync at 10:30 UTC-4\nNov 14, 2026").whenText(zone, Locale.ENGLISH).replace('\u202f', ' ')
+        assertEquals("Sat, 14 Nov \u00b7 10:30 AM UTC-4 (8:00 PM IST)", text)
+    }
 }
