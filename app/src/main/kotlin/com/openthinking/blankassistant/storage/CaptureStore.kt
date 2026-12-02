@@ -8,9 +8,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import com.openthinking.blankassistant.work.ProcessJob
 import timber.log.Timber
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 /**
@@ -23,12 +25,16 @@ import java.io.IOException
  * - shared PDFs: `Documents/OTSPapers/Screenshot<N>.pdf`                     (the screenshot is page 1)
  *
  * A note or PDF belongs to the screenshot with the same `Screenshot<N>` base name; that is the pairing.
+ *
+ * Vaulted memories leave MediaStore and live in the app's private `files/vault/` under the same file names.
+ * There the image file is what counts: a base with an image in the vault is vaulted, whatever else exists.
  */
 object CaptureStore {
 
     const val ALBUM = "OpenThinking Space Screenshots"
     const val NOTES_DIR = "OTSVoiceNotes"
     const val PAPERS_DIR = "OTSPapers"
+    private const val VAULT_DIR = "vault"
 
     /** How many PDF pages OCR reads. Page 1 is also the memory's picture. */
     const val PDF_OCR_PAGES = 20
@@ -126,7 +132,7 @@ object CaptureStore {
 
     private fun saveShot(context: Context, preferredBase: String?, ext: String, write: (java.io.OutputStream) -> Unit): Pair<Uri, String>? {
         // Bases, not file names: Screenshot3.png must block Screenshot3.webp, or two memories would share notes.
-        val taken = existingImages(context).keys
+        val taken = takenBases(context)
         var n = nextNumber(taken)
         var base = preferredBase?.takeIf { it !in taken } ?: "Screenshot${n++}"
         repeat(MAX_NAME_TRIES) {
@@ -306,8 +312,9 @@ object CaptureStore {
     /** Base names that already have a PDF. */
     fun pdfBaseNames(context: Context): Set<String> = pdfsByBaseName(context).keys
 
-    /** Newest first. */
+    /** Newest first. Vaulted memories are left out, even if a public copy is still around. */
     fun listShots(context: Context): List<Shot> {
+        val vaulted = vaultFiles(context).keys
         val notes = notesByBaseName(context)
         val pdfs = pdfsByBaseName(context)
         val shots = mutableListOf<Shot>()
@@ -320,6 +327,7 @@ object CaptureStore {
         )?.use { c ->
             while (c.moveToNext()) {
                 val base = baseOf(c.getString(1) ?: continue) ?: continue
+                if (base in vaulted) continue
                 shots += Shot(ContentUris.withAppendedId(imagesCollection, c.getLong(0)), base, notes[base], pdfs[base])
             }
         }
@@ -344,8 +352,14 @@ object CaptureStore {
         context.contentResolver.delete(noteUri, null, null)
     }
 
-    /** Deletes the screenshot, its note and its PDF. */
+    /** Deletes the screenshot, its note and its PDF. For a vaulted one ([vaultShots]) this also forgets its metadata. */
     fun delete(context: Context, imageUri: Uri) {
+        if (imageUri.authority == vaultAuthority(context)) {
+            val base = imageUri.lastPathSegment?.let(::baseOf) ?: return
+            vaultFiles(context)[base]?.asReversed()?.forEach { it.delete() } // image last, so nothing is left half visible
+            MemoryMeta(context).forget(base)
+            return
+        }
         findNote(context, imageUri)?.let { context.contentResolver.delete(it, null, null) }
         displayName(context, imageUri)?.let(::baseOf)?.let { findPdf(context, it) }?.let { context.contentResolver.delete(it, null, null) }
         context.contentResolver.delete(imageUri, null, null)
@@ -372,6 +386,136 @@ object CaptureStore {
         }
         return map
     }
+
+    /** Vaulted memories in [Shot] form, newest number first. Uris go through the app's FileProvider. */
+    fun vaultShots(context: Context): List<Shot> {
+        fun uri(f: File) = vaultShotUri(context, f)
+        return vaultFiles(context).entries
+            .sortedByDescending { (base, _) -> SHOT_BASE.find(base)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
+            .map { (base, files) ->
+                Shot(uri(files[0]), base, files.find { it.extension == "m4a" }?.let(::uri), files.find { it.extension == "pdf" }?.let(::uri))
+            }
+    }
+
+    /** Vault files by base name, image first. Only bases that have an image; half written `.part` files never match. */
+    internal fun vaultFiles(context: Context): Map<String, List<File>> =
+        groupVault(File(context.filesDir, VAULT_DIR).listFiles().orEmpty().asList())
+
+    internal fun groupVault(files: List<File>): Map<String, List<File>> =
+        files.groupBy { f -> (IMAGE_NAME.find(f.name) ?: NOTE_NAME.find(f.name) ?: PAPER_NAME.find(f.name))?.groupValues?.get(1) }
+            .mapNotNull { (base, files) ->
+                val image = files.firstOrNull { baseOf(it.name) != null } ?: return@mapNotNull null
+                base!! to listOf(image) + (files - image)
+            }
+            .toMap()
+
+    /**
+     * Moves memory [base] (image, voice note, PDF) into the private vault. Every file is copied and checked
+     * before any public one is deleted; on a failed copy the copies made so far are removed and nothing else
+     * changes. Returns null when done, otherwise why not.
+     */
+    fun toVault(context: Context, base: String): String? {
+        val image = existingImages(context)[base]?.first ?: return "Memory not found"
+        // Image last: once its copy lands the memory counts as vaulted.
+        val sources = listOfNotNull(notesByBaseName(context)[base], pdfsByBaseName(context)[base], image)
+        val created = mutableListOf<File>()
+        fun fail(why: String): String = why.also { created.forEach(File::delete) }
+        for (uri in sources) {
+            val (name, size) = nameAndSize(context, uri) ?: return fail("Could not read a file of $base")
+            val existing = File(File(context.filesDir, VAULT_DIR), name)
+            if (existing.exists()) {
+                if (existing.length() == size) continue // copied by an earlier try that was cut short
+                return fail("$name is already in the vault")
+            }
+            created += writeVault(context, name, size) { out ->
+                context.contentResolver.openInputStream(uri)?.use { it.copyTo(out) } ?: throw IOException("Can't open $uri")
+            } ?: return fail("Could not copy $name")
+        }
+        MemoryMeta(context).setVault(base, true)
+        // Every copy is checked, so the public files can go. One that won't delete just stays public.
+        val stuck = sources.count { runCatching { context.contentResolver.delete(it, null, null) }.getOrDefault(0) == 0 }
+        return if (stuck == 0) null else "Moved to the vault, but $stuck public file(s) could not be removed"
+    }
+
+    /**
+     * Puts vaulted memory [base] back into MediaStore under its old file names. If one of those names is taken
+     * there, the files put back so far are removed and the vault keeps everything. Returns null when done,
+     * otherwise why not.
+     */
+    fun fromVault(context: Context, base: String): String? {
+        val files = vaultFiles(context)[base] ?: return "Not in the vault"
+        val inserted = mutableListOf<Uri>()
+        fun fail(why: String): String = why.also { inserted.forEach { context.contentResolver.delete(it, null, null) } }
+        for (f in files) {
+            val (collection, mime, path) = when (f.extension) {
+                "m4a" -> Triple(audioCollection, "audio/mp4", notesPath)
+                "pdf" -> Triple(filesCollection, "application/pdf", papersPath)
+                else -> Triple(imagesCollection, "image/${f.extension}", albumPath)
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, path)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            var copied = -1L
+            val uri = insert(context, collection, values) { out -> copied = f.inputStream().use { it.copyTo(out) } }
+                ?: return fail("Could not copy ${f.name} back")
+            inserted += uri
+            // MediaStore renames instead of overwriting, so a different name means ours was taken.
+            if (displayName(context, uri) != f.name) return fail("${f.name} already exists outside the vault")
+            if (copied != f.length()) return fail("Could not copy ${f.name} back")
+        }
+        MemoryMeta(context).setVault(base, false)
+        files.forEach { it.delete() } // image first: from then on it shows in the gallery again
+        return null
+    }
+
+    /** Copies [source] into the vault as [name]. False if that name is already there or the copy fails. */
+    internal fun saveVaultFile(context: Context, source: File, name: String): Boolean =
+        writeVault(context, name, source.length()) { out -> source.inputStream().use { it.copyTo(out) } } != null
+
+    /** [preferred] if no memory, public or vaulted, uses that base name; otherwise the next free `Screenshot<N>`. */
+    internal fun freeBase(context: Context, preferred: String): String {
+        val taken = takenBases(context)
+        return if (preferred !in taken) preferred else "Screenshot${nextNumber(taken)}"
+    }
+
+    /**
+     * Writes vault/[name] through a synced `.part` file and renames it only once it holds [size] bytes, so a
+     * file under its real name is always whole. Never overwrites. Returns the file, or null on failure.
+     */
+    private fun writeVault(context: Context, name: String, size: Long, write: (java.io.OutputStream) -> Unit): File? {
+        val dir = File(context.filesDir, VAULT_DIR).apply { mkdirs() }
+        val target = File(dir, name)
+        val part = File(dir, "$name.part")
+        return try {
+            if (target.exists()) throw IOException("$name exists")
+            FileOutputStream(part).use { out ->
+                write(out)
+                out.flush()
+                out.fd.sync()
+            }
+            if (part.length() != size) throw IOException("$name: ${part.length()} of $size bytes")
+            if (!part.renameTo(target)) throw IOException("Could not rename $part")
+            target
+        } catch (e: Exception) { // IOException, or SecurityException from the source
+            Timber.e(e, "Vault write failed")
+            part.delete()
+            null
+        }
+    }
+
+    private fun nameAndSize(context: Context, uri: Uri): Pair<String, Long>? = context.contentResolver.query(
+        uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE), null, null, null,
+    )?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) to c.getLong(1) else null }
+
+    internal fun vaultShotUri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, vaultAuthority(context), file)
+
+    private fun vaultAuthority(context: Context) = "${context.packageName}.files"
+
+    /** Base names in use, public and vaulted, so no new memory takes a vaulted one's number (and its metadata). */
+    private fun takenBases(context: Context): Set<String> = existingImages(context).keys + vaultFiles(context).keys
 
     // ponytail: the highest number among the album's bases (.png and .webp both count, so none is reused).
     // Files from a previous install are invisible to a scoped-storage query (MediaStore then renames

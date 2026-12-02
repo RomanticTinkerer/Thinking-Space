@@ -200,6 +200,8 @@ object BackupCrypto {
  * Streams all memories into an encrypted zip and back.
  * Zip layout: `meta.json`, then per memory `images/<base>.webp` (or `.png` for older memories) followed by
  * `notes/<base>_Note.m4a` and `papers/<base>.pdf`. Older backups have no `papers/` entries and older apps skip them.
+ * Vaulted memories go the same way under `vault/` (`vault/<base>.webp`, `vault/<base>_Note.m4a`, `vault/<base>.pdf`),
+ * since they exist nowhere else; their metadata carries `vlt:`. Older apps skip both.
  */
 object Backup {
     const val KEY_LAST_BACKUP = "last_backup"
@@ -226,7 +228,8 @@ object Backup {
     ): Result<Int> = runCatching {
         exclusive {
             onProgress("Reading memories...")
-            val shots = CaptureStore.listShots(context)
+            // Vaulted ones last, each with the folder its files go under.
+            val shots = CaptureStore.listShots(context).map { it to false } + CaptureStore.vaultShots(context).map { it to true }
             val resolver = context.contentResolver
             var saved = 0
 
@@ -237,7 +240,7 @@ object Backup {
                 zip.write(buildMetaJson(context).toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
 
-                shots.forEachIndexed { i, shot ->
+                shots.forEachIndexed { i, (shot, vaulted) ->
                     onProgress("Backing up ${i + 1} of ${shots.size}...")
                     // Open first, so an unreadable file is skipped instead of leaving an empty entry.
                     val img = runCatching { resolver.openInputStream(shot.uri) }.getOrNull()
@@ -247,7 +250,7 @@ object Backup {
                     }
                     // Under its real extension: a .webp stored as .png would restore with the wrong type.
                     val ext = if (resolver.getType(shot.uri) == "image/webp") "webp" else "png"
-                    zip.putNextEntry(ZipEntry("images/${shot.baseName}.$ext"))
+                    zip.putNextEntry(ZipEntry("${if (vaulted) "vault" else "images"}/${shot.baseName}.$ext"))
                     img.use { it.copyTo(zip) }
                     zip.closeEntry()
                     saved++
@@ -255,7 +258,7 @@ object Backup {
                     val note = shot.noteUri?.let { runCatching { resolver.openInputStream(it) }.getOrNull() }
                     if (shot.noteUri != null && note == null) Timber.w("Skipping unreadable note ${shot.noteUri}")
                     if (note != null) {
-                        zip.putNextEntry(ZipEntry("notes/${shot.baseName}_Note.m4a"))
+                        zip.putNextEntry(ZipEntry("${if (vaulted) "vault" else "notes"}/${shot.baseName}_Note.m4a"))
                         note.use { it.copyTo(zip) }
                         zip.closeEntry()
                     }
@@ -263,7 +266,7 @@ object Backup {
                     val pdf = shot.pdfUri?.let { runCatching { resolver.openInputStream(it) }.getOrNull() }
                     if (shot.pdfUri != null && pdf == null) Timber.w("Skipping unreadable PDF ${shot.pdfUri}")
                     if (pdf != null) {
-                        zip.putNextEntry(ZipEntry("papers/${shot.baseName}.pdf"))
+                        zip.putNextEntry(ZipEntry("${if (vaulted) "vault" else "papers"}/${shot.baseName}.pdf"))
                         pdf.use { it.copyTo(zip) }
                         zip.closeEntry()
                     }
@@ -293,9 +296,15 @@ object Backup {
                 var restoredCount = 0
                 var skippedCount = 0
                 // Snapshots from before the restore. Only these count as already present.
-                val existing = CaptureStore.existingImages(context)
+                val vaultBefore = CaptureStore.vaultFiles(context)
+                // A memory vaulted here counts as present too, so a backup from before can't make it public again.
+                val existing = CaptureStore.existingImages(context) +
+                    vaultBefore.mapValues { (_, files) -> CaptureStore.vaultShotUri(context, files[0]) to files[0].length() }
                 val notesBefore = CaptureStore.noteBaseNames(context)
                 val pdfsBefore = CaptureStore.pdfBaseNames(context)
+                fun vaultHas(base: String, ext: String) = vaultBefore[base].orEmpty().any { it.extension == ext }
+                // Local base names whose files belong in the vault: already vaulted here, or restored into it.
+                val vaultTargets = vaultBefore.keys.toMutableSet()
                 // Backup base name -> local base name, only for images that made it in (or were already here).
                 val baseRemap = mutableMapOf<String, String>()
                 var metaJson: String? = null
@@ -310,8 +319,9 @@ object Backup {
                                     onProgress("Reading metadata...")
                                     metaJson = zip.readBytes().toString(Charsets.UTF_8)
                                 }
-                                name.startsWith("images/") && name.count { it == '/' } == 1 && CaptureStore.baseOf(name) != null -> {
-                                    val fileName = name.removePrefix("images/")
+                                (name.startsWith("images/") || name.startsWith("vault/")) && name.count { it == '/' } == 1 && CaptureStore.baseOf(name) != null -> {
+                                    val toVault = name.startsWith("vault/")
+                                    val fileName = name.substringAfter('/')
                                     val oldBase = CaptureStore.baseOf(fileName)!!
                                     withTemp(context, zip) { temp ->
                                         val local = existing[oldBase]
@@ -321,9 +331,15 @@ object Backup {
                                             onProgress("Skipping $fileName (already present)...")
                                         } else {
                                             onProgress("Restoring $fileName...")
-                                            val saved = CaptureStore.saveScreenshotFile(context, temp, oldBase, fileName.substringAfterLast('.'))
+                                            val ext = fileName.substringAfterLast('.')
+                                            val saved = if (toVault) {
+                                                CaptureStore.freeBase(context, oldBase).takeIf { CaptureStore.saveVaultFile(context, temp, "$it.$ext") }
+                                            } else {
+                                                CaptureStore.saveScreenshotFile(context, temp, oldBase, ext)?.second
+                                            }
                                             if (saved != null) {
-                                                baseRemap[oldBase] = saved.second
+                                                baseRemap[oldBase] = saved
+                                                if (toVault) vaultTargets += saved
                                                 restoredCount++
                                             } else {
                                                 Timber.w("Could not restore $fileName")
@@ -331,11 +347,16 @@ object Backup {
                                         }
                                     }
                                 }
-                                name.startsWith("notes/") && name.endsWith("_Note.m4a") -> {
-                                    val oldBase = name.removePrefix("notes/").removeSuffix("_Note.m4a")
+                                (name.startsWith("notes/") || name.startsWith("vault/")) && name.endsWith("_Note.m4a") -> {
+                                    val oldBase = name.substringAfter('/').removeSuffix("_Note.m4a")
                                     val target = baseRemap[oldBase]
                                     // Notes follow their image in the zip, so a missing remap means the image failed.
-                                    if (target != null && target !in notesBefore) {
+                                    // A vaulted memory's note goes to the vault, whichever folder the backup had it in.
+                                    if (target in vaultTargets) {
+                                        if (!vaultHas(target!!, "m4a")) withTemp(context, zip) { temp ->
+                                            if (!CaptureStore.saveVaultFile(context, temp, "${target}_Note.m4a")) Timber.w("Could not restore note for $target")
+                                        }
+                                    } else if (target != null && target !in notesBefore) {
                                         onProgress("Restoring voice note for $target...")
                                         withTemp(context, zip) { temp ->
                                             if (CaptureStore.saveVoiceNote(context, temp, target) == null) {
@@ -344,11 +365,15 @@ object Backup {
                                         }
                                     }
                                 }
-                                name.startsWith("papers/") && name.endsWith(".pdf") -> {
-                                    val oldBase = name.removePrefix("papers/").removeSuffix(".pdf")
+                                (name.startsWith("papers/") || name.startsWith("vault/")) && name.endsWith(".pdf") -> {
+                                    val oldBase = name.substringAfter('/').removeSuffix(".pdf")
                                     val target = baseRemap[oldBase]
                                     // Same as notes: the PDF follows its image, and one already here is kept.
-                                    if (target != null && target !in pdfsBefore) {
+                                    if (target in vaultTargets) {
+                                        if (!vaultHas(target!!, "pdf")) withTemp(context, zip) { temp ->
+                                            if (!CaptureStore.saveVaultFile(context, temp, "$target.pdf")) Timber.w("Could not restore PDF for $target")
+                                        }
+                                    } else if (target != null && target !in pdfsBefore) {
                                         onProgress("Restoring PDF for $target...")
                                         withTemp(context, zip) { temp ->
                                             if (CaptureStore.savePdfFile(context, temp, target) == null) {
@@ -368,7 +393,7 @@ object Backup {
 
                 metaJson?.let {
                     onProgress("Applying metadata...")
-                    restoreMeta(context, it, baseRemap)
+                    restoreMeta(context, it, baseRemap, vaultTargets)
                 }
 
                 onProgress("Rearming reminders...")
@@ -439,7 +464,7 @@ object Backup {
             .toString()
     }
 
-    private fun restoreMeta(context: Context, metaJson: String, baseRemap: Map<String, String>) {
+    private fun restoreMeta(context: Context, metaJson: String, baseRemap: Map<String, String>, vaultTargets: Set<String>) {
         val root = JSONObject(metaJson)
 
         root.optJSONObject("memory_meta")?.let { obj ->
@@ -451,6 +476,8 @@ object Backup {
                 if (colon == -1) continue
                 // Only metadata for memories that are actually here now.
                 val base = baseRemap[rawKey.substring(colon + 1)] ?: continue
+                // The vault flag follows where the files landed: a backup's vaulted memory that matched a public one here stays public.
+                if (rawKey.startsWith("vlt:") && base !in vaultTargets) continue
                 legacy[rawKey.substring(0, colon + 1) + base] = when (entry.optString("t")) {
                     "boolean" -> entry.optBoolean("v")
                     "long" -> entry.optLong("v")

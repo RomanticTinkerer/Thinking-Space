@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 
 /** The SQLite file behind [MemoryMeta]. One helper per process. */
-class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 6) {
+class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 7) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -15,7 +15,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         db.execSQL(
             "CREATE TABLE memory(base TEXT PRIMARY KEY, caption TEXT, pinned INTEGER NOT NULL DEFAULT 0, " +
                 "remind_at INTEGER NOT NULL DEFAULT 0, ocr TEXT, app TEXT, transcript TEXT, " +
-                "handled_at INTEGER NOT NULL DEFAULT 0, repeat TEXT)",
+                "handled_at INTEGER NOT NULL DEFAULT 0, repeat TEXT, vault INTEGER NOT NULL DEFAULT 0)",
         )
         db.execSQL("CREATE TABLE todo_done(base TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(base, item))")
         db.execSQL("CREATE TABLE todo_state(base TEXT NOT NULL, item TEXT NOT NULL, state INTEGER NOT NULL, PRIMARY KEY(base, item))")
@@ -40,6 +40,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         if (oldVersion < 4) db.execSQL(EVENT_LINK)
         if (oldVersion < 5) createFts(db)
         if (oldVersion < 6) db.execSQL(TAG)
+        if (oldVersion < 7) db.execSQL("ALTER TABLE memory ADD COLUMN vault INTEGER NOT NULL DEFAULT 0")
     }
 
     /**
@@ -91,10 +92,11 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
  */
 internal fun SQLiteDatabase.putRow(r: MemoryRow) {
     execSQL(
-        "INSERT INTO memory(base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat) VALUES(?,?,?,?,?,?,?,?,?) " +
+        "INSERT INTO memory(base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat, vault) VALUES(?,?,?,?,?,?,?,?,?,?) " +
             "ON CONFLICT(base) DO UPDATE SET caption=excluded.caption, pinned=excluded.pinned, remind_at=excluded.remind_at, " +
-            "ocr=excluded.ocr, app=excluded.app, transcript=excluded.transcript, handled_at=excluded.handled_at, repeat=excluded.repeat",
-        arrayOf<Any?>(r.base, r.caption, if (r.pinned) 1 else 0, r.remindAt, r.ocr, r.app, r.transcript, r.handledAt, r.repeat),
+            "ocr=excluded.ocr, app=excluded.app, transcript=excluded.transcript, handled_at=excluded.handled_at, repeat=excluded.repeat, " +
+            "vault=excluded.vault",
+        arrayOf<Any?>(r.base, r.caption, if (r.pinned) 1 else 0, r.remindAt, r.ocr, r.app, r.transcript, r.handledAt, r.repeat, if (r.vault) 1 else 0),
     )
     r.done.forEach { execSQL("INSERT OR IGNORE INTO todo_done(base, item) VALUES(?,?)", arrayOf(r.base, it)) }
     r.kept.forEach { execSQL("INSERT OR REPLACE INTO todo_state(base, item, state) VALUES(?,?,1)", arrayOf(r.base, it)) }

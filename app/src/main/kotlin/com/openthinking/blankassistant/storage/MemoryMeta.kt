@@ -53,6 +53,11 @@ class MemoryMeta(context: Context) {
     fun setRepeat(base: String, rule: Rule?, from: Long) =
         write(base, "repeat", rule?.let { if (from > 0L) "${it.name}@$from" else it.name })
 
+    /** Whether the memory sits in the private vault. Mirrors the files: see CaptureStore.toVault. */
+    fun vaulted(base: String): Boolean = read(base, "vault") { it.getInt(0) != 0 } ?: false
+
+    fun setVault(base: String, on: Boolean) = write(base, "vault", if (on) 1 else 0)
+
     /** All pending reminders: base name to scheduled epoch millis. */
     fun reminders(): Map<String, Long> = db.rawQuery("SELECT base, remind_at FROM memory WHERE remind_at > 0", null).use { c ->
         buildMap { while (c.moveToNext()) put(c.getString(0), c.getLong(1)) }
@@ -184,7 +189,7 @@ class MemoryMeta(context: Context) {
             while (c.moveToNext()) tags.getOrPut(c.getString(0)) { linkedSetOf() }.add(Tag(c.getString(1), c.getInt(2)))
         }
         val rows = HashMap<String, MemoryRow>()
-        db.rawQuery("SELECT base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat FROM memory", null).use { c ->
+        db.rawQuery("SELECT base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat, vault FROM memory", null).use { c ->
             fun str(i: Int) = if (c.isNull(i)) null else c.getString(i)
             while (c.moveToNext()) {
                 val base = c.getString(0)
@@ -202,6 +207,7 @@ class MemoryMeta(context: Context) {
                     c.getLong(7),
                     str(8),
                     tags[base].orEmpty(),
+                    c.getInt(9) != 0,
                 )
             }
         }

@@ -15,6 +15,8 @@ data class MemoryRow(
     val handledAt: Long = 0L,
     val repeat: String? = null,
     val tags: Set<Tag> = emptySet(),
+    /** In the private vault instead of MediaStore. */
+    val vault: Boolean = false,
 )
 
 /** A label on a memory. [kind] is [PLAIN] or [PERSON]. */
@@ -55,6 +57,7 @@ object LegacyMeta {
                 "dis" -> (v as? Set<*>)?.let { s -> r.copy(dismissed = s.filterIsInstance<String>().toSet()) }
                 "hand" -> (v as? Number)?.let { r.copy(handledAt = it.toLong()) }
                 "rep" -> (v as? String)?.let { r.copy(repeat = it) }
+                "vlt" -> (v as? Boolean)?.let { r.copy(vault = it) }
                 // "1|Sam" = person Sam, "0|taxes" = plain tag. Split at the first bar, so names may contain one.
                 "tag" -> (v as? Set<*>)?.let { s ->
                     val parsed = s.filterIsInstance<String>().mapNotNull { e ->
@@ -85,6 +88,7 @@ object LegacyMeta {
             if (r.dismissed.isNotEmpty()) map["dis:$b"] = r.dismissed
             if (r.handledAt > 0L) map["hand:$b"] = r.handledAt
             r.repeat?.let { map["rep:$b"] = it }
+            if (r.vault) map["vlt:$b"] = true
             if (r.tags.isNotEmpty()) map["tag:$b"] = r.tags.mapTo(LinkedHashSet()) { "${it.kind}|${it.name}" }
         }
         return map
@@ -111,6 +115,7 @@ object LegacyMeta {
             handledAt = if (local.handledAt > 0L) local.handledAt else incoming.handledAt,
             repeat = local.repeat ?: incoming.repeat.takeIf { takeReminder },
             tags = Tag.union(local.tags, incoming.tags),
+            vault = local.vault || incoming.vault, // Backup only passes the flag on for memories it put in the vault
         )
     }
 }

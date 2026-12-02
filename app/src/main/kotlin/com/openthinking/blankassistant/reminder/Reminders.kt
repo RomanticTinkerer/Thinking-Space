@@ -107,7 +107,8 @@ object Reminders {
         val pending = meta.reminders()
         if (pending.isEmpty()) return
 
-        val shots = CaptureStore.listShots(context).associateBy { it.baseName }
+        // Vaulted memories are not in MediaStore, but their reminders still count.
+        val shots = (CaptureStore.listShots(context) + CaptureStore.vaultShots(context)).associateBy { it.baseName }
         val now = System.currentTimeMillis()
 
         for (base in pending.keys) {

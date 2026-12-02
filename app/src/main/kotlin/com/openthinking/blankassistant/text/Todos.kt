@@ -52,14 +52,29 @@ object Todos {
      * "I'll ..." promises, and "Sam will ..." goes to waiting. Everything found only in OCR is a suggestion.
      */
     fun split(direct: List<String>, ocr: String): Split {
+        fun Money.Item.toPromise() = Promise(
+            item = label?.let { text.removePrefix("$it to ").replaceFirstChar { c -> c.uppercase() } } ?: text,
+            who = label,
+        )
         val own = direct.flatMap { Promises.parse(it) }
-        val directItems = (parse(*direct.toTypedArray()) + own.filter { it.who == null }.map { it.item }).distinctBy { it.lowercase() }
-        val waiting = own.filter { it.who != null }.distinctBy { it.label.lowercase() }
+        val money = direct.flatMap { Money.find(it) }
+        val directItems = (
+            parse(*direct.toTypedArray()) +
+                own.filter { it.who == null }.map { it.item } +
+                money.filter { it.kind == Money.Kind.PAY }.map { it.text }
+            ).distinctBy { it.lowercase() }
+        val waiting = (
+            own.filter { it.who != null } +
+                money.filter { it.kind == Money.Kind.WAITING }.map { it.toPromise() }
+            ).distinctBy { it.label.lowercase() }
         if (direct.any { it.isNotBlank() && it.trim().equals(ocr.trim(), ignoreCase = true) }) {
             return Split(directItems, emptyList(), waiting)
         }
         val seen = (directItems + waiting.map { it.label }).map { it.lowercase() }.toSet()
-        val suggested = (parse(ocr) + Promises.parse(ocr).map { it.label }).distinctBy { it.lowercase() }.filter { it.lowercase() !in seen }
+        val ocrMoney = Money.find(ocr).map { if (it.kind == Money.Kind.WAITING) it.toPromise().label else it.text }
+        val suggested = (parse(ocr) + Promises.parse(ocr).map { it.label } + ocrMoney)
+            .distinctBy { it.lowercase() }
+            .filter { it.lowercase() !in seen }
         return Split(directItems, suggested, waiting)
     }
 

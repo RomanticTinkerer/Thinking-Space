@@ -20,6 +20,7 @@ class LegacyMetaTest {
         "dis:Screenshot1" to setOf("not a task"),
         "hand:Screenshot1" to 1_700_000_100_000L,
         "rep:Screenshot1" to "WEEKLY",
+        "vlt:Screenshot1" to true,
         "tag:Screenshot1" to linkedSetOf("1|Sam", "0| taxes ", "0|sam", "0|a|b", "0|", "nobar"),
         "ocr5:Screenshot2" to "",
         "ocr4:Screenshot3" to "only stale",
@@ -29,6 +30,7 @@ class LegacyMetaTest {
         "hand:Screenshot4" to "yes", // wrong type
         "rep:Screenshot4" to 7, // wrong type
         "tag:Screenshot4" to "1|Sam", // wrong type
+        "vlt:Screenshot4" to "yes", // wrong type
         "what:Screenshot4" to "unknown key",
         "nocolon" to "ignored",
     )
@@ -51,6 +53,7 @@ class LegacyMetaTest {
                 handledAt = 1_700_000_100_000L,
                 repeat = "WEEKLY",
                 tags = setOf(Tag("Sam", Tag.PERSON), Tag("taxes"), Tag("a|b")),
+                vault = true,
             ),
             rows["Screenshot1"],
         )
@@ -76,6 +79,8 @@ class LegacyMetaTest {
         assertEquals(setOf("check mail"), map["kept:Screenshot1"])
         assertEquals(setOf("not a task"), map["dis:Screenshot1"])
         assertEquals(setOf("1|Sam", "0|taxes", "0|a|b"), map["tag:Screenshot1"])
+        assertEquals(true, map["vlt:Screenshot1"])
+        assertFalse("not vaulted leaves no key", "vlt:Screenshot2" in map)
         assertEquals(rows, LegacyMeta.toRows(map))
     }
 
@@ -112,5 +117,12 @@ class LegacyMetaTest {
         val backup = MemoryRow("S", tags = setOf(Tag("sam"), Tag("Taxes"), Tag("WORK", Tag.PERSON)))
         assertEquals(setOf(Tag("Sam", Tag.PERSON), Tag("work"), Tag("Taxes")), LegacyMeta.merge(local, backup).tags)
         assertEquals(backup.tags, LegacyMeta.merge(MemoryRow("S"), backup).tags)
+    }
+
+    @Test
+    fun vaultFlagSticks() {
+        assertEquals(true, LegacyMeta.merge(MemoryRow("S"), MemoryRow("S", vault = true)).vault)
+        assertEquals(true, LegacyMeta.merge(MemoryRow("S", vault = true), MemoryRow("S")).vault)
+        assertEquals(false, LegacyMeta.merge(MemoryRow("S"), MemoryRow("S")).vault)
     }
 }
