@@ -20,6 +20,7 @@ class LegacyMetaTest {
         "dis:Screenshot1" to setOf("not a task"),
         "hand:Screenshot1" to 1_700_000_100_000L,
         "rep:Screenshot1" to "WEEKLY",
+        "tag:Screenshot1" to linkedSetOf("1|Sam", "0| taxes ", "0|sam", "0|a|b", "0|", "nobar"),
         "ocr5:Screenshot2" to "",
         "ocr4:Screenshot3" to "only stale",
         "pin:Screenshot4" to "yes", // wrong type
@@ -27,6 +28,7 @@ class LegacyMetaTest {
         "rem:Screenshot4" to "soon", // wrong type
         "hand:Screenshot4" to "yes", // wrong type
         "rep:Screenshot4" to 7, // wrong type
+        "tag:Screenshot4" to "1|Sam", // wrong type
         "what:Screenshot4" to "unknown key",
         "nocolon" to "ignored",
     )
@@ -48,6 +50,7 @@ class LegacyMetaTest {
                 dismissed = setOf("not a task"),
                 handledAt = 1_700_000_100_000L,
                 repeat = "WEEKLY",
+                tags = setOf(Tag("Sam", Tag.PERSON), Tag("taxes"), Tag("a|b")),
             ),
             rows["Screenshot1"],
         )
@@ -72,6 +75,7 @@ class LegacyMetaTest {
         assertEquals("", map["ocr5:Screenshot2"])
         assertEquals(setOf("check mail"), map["kept:Screenshot1"])
         assertEquals(setOf("not a task"), map["dis:Screenshot1"])
+        assertEquals(setOf("1|Sam", "0|taxes", "0|a|b"), map["tag:Screenshot1"])
         assertEquals(rows, LegacyMeta.toRows(map))
     }
 
@@ -100,5 +104,13 @@ class LegacyMetaTest {
         val backup = MemoryRow("S", remindAt = 5L, repeat = "DAILY@5")
         assertEquals(0L, LegacyMeta.merge(MemoryRow("S", handledAt = 3L), backup).remindAt)
         assertNull(LegacyMeta.merge(MemoryRow("S", remindAt = 7L), backup).repeat)
+    }
+
+    @Test
+    fun tagsJoinAndLocalWins() {
+        val local = MemoryRow("S", tags = setOf(Tag("Sam", Tag.PERSON), Tag("work")))
+        val backup = MemoryRow("S", tags = setOf(Tag("sam"), Tag("Taxes"), Tag("WORK", Tag.PERSON)))
+        assertEquals(setOf(Tag("Sam", Tag.PERSON), Tag("work"), Tag("Taxes")), LegacyMeta.merge(local, backup).tags)
+        assertEquals(backup.tags, LegacyMeta.merge(MemoryRow("S"), backup).tags)
     }
 }

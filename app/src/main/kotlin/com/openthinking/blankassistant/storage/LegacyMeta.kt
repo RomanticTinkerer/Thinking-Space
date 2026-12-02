@@ -14,7 +14,21 @@ data class MemoryRow(
     val dismissed: Set<String> = emptySet(),
     val handledAt: Long = 0L,
     val repeat: String? = null,
+    val tags: Set<Tag> = emptySet(),
 )
+
+/** A label on a memory. [kind] is [PLAIN] or [PERSON]. */
+data class Tag(val name: String, val kind: Int = PLAIN) {
+    companion object {
+        const val PLAIN = 0
+        const val PERSON = 1
+
+        /** [extra] added to [tags], skipping names already there in any case, so the first spelling and kind win. */
+        fun union(tags: Set<Tag>, extra: Collection<Tag>): Set<Tag> = extra.fold(tags) { acc, t ->
+            if (acc.any { it.name.equals(t.name, ignoreCase = true) }) acc else acc + t
+        }
+    }
+}
 
 /**
  * The old SharedPreferences layout ("<prefix>:<base>" keys), kept for the one-time import and for backups,
@@ -41,6 +55,14 @@ object LegacyMeta {
                 "dis" -> (v as? Set<*>)?.let { s -> r.copy(dismissed = s.filterIsInstance<String>().toSet()) }
                 "hand" -> (v as? Number)?.let { r.copy(handledAt = it.toLong()) }
                 "rep" -> (v as? String)?.let { r.copy(repeat = it) }
+                // "1|Sam" = person Sam, "0|taxes" = plain tag. Split at the first bar, so names may contain one.
+                "tag" -> (v as? Set<*>)?.let { s ->
+                    val parsed = s.filterIsInstance<String>().mapNotNull { e ->
+                        val name = e.substringAfter('|', "").trim()
+                        if (name.isEmpty()) null else Tag(name, if (e.substringBefore('|') == "1") Tag.PERSON else Tag.PLAIN)
+                    }
+                    r.copy(tags = Tag.union(emptySet(), parsed)).takeIf { it.tags.isNotEmpty() }
+                }
                 else -> null
             } ?: continue
         }
@@ -63,6 +85,7 @@ object LegacyMeta {
             if (r.dismissed.isNotEmpty()) map["dis:$b"] = r.dismissed
             if (r.handledAt > 0L) map["hand:$b"] = r.handledAt
             r.repeat?.let { map["rep:$b"] = it }
+            if (r.tags.isNotEmpty()) map["tag:$b"] = r.tags.mapTo(LinkedHashSet()) { "${it.kind}|${it.name}" }
         }
         return map
     }
@@ -70,6 +93,7 @@ object LegacyMeta {
     /**
      * Restore rule: local values win, the backup only fills what is missing here. Ticked to-dos are joined.
      * A reminder handled here is not brought back, and a one-time reminder here does not pick up the backup's repeat.
+     * Tags are joined too; on a name both sides have (in any case) the local spelling and kind win.
      */
     fun merge(local: MemoryRow?, incoming: MemoryRow): MemoryRow {
         if (local == null) return incoming
@@ -86,6 +110,7 @@ object LegacyMeta {
             dismissed = local.dismissed + (incoming.dismissed - local.kept),
             handledAt = if (local.handledAt > 0L) local.handledAt else incoming.handledAt,
             repeat = local.repeat ?: incoming.repeat.takeIf { takeReminder },
+            tags = Tag.union(local.tags, incoming.tags),
         )
     }
 }

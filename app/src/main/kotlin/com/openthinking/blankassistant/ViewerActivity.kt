@@ -156,6 +156,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
+import com.openthinking.blankassistant.storage.Tag
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.SuggestionChip
 import com.openthinking.blankassistant.ui.OtsTheme
 import kotlinx.coroutines.delay
 import timber.log.Timber
@@ -193,6 +200,8 @@ class ViewerActivity : ComponentActivity() {
     private var doneTodos by mutableStateOf(emptySet<String>())
     private var keptTodos by mutableStateOf(emptySet<String>())
     private var dismissedTodos by mutableStateOf(emptySet<String>())
+    private var tags by mutableStateOf(emptyList<Tag>())
+    private var tagNames by mutableStateOf(emptyList<Pair<String, Int>>()) // every tag in use, for suggestions
     private val asrIo = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -249,6 +258,10 @@ class ViewerActivity : ComponentActivity() {
                             }
                         }
                     },
+                    tags = tags,
+                    tagNames = tagNames,
+                    onAddTag = { name, kind -> editTags { meta.addTag(it, name, kind) } },
+                    onRemoveTag = { name -> editTags { meta.removeTag(it, name) } },
                     onReadText = ::readText,
                     onBack = ::finish,
                     onCaption = {
@@ -290,6 +303,8 @@ class ViewerActivity : ComponentActivity() {
             val paper = name.takeIf { it.isNotEmpty() }?.let { CaptureStore.findPdf(this, it) }
             val handled = meta.handledAt(name)
             val rule = meta.repeat(name)
+            val tagList = meta.tags(name)
+            val names = meta.allTagNames()
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 base = name
@@ -306,6 +321,8 @@ class ViewerActivity : ComponentActivity() {
                 doneTodos = meta.doneTodos(name)
                 keptTodos = meta.keptTodos(name)
                 dismissedTodos = meta.dismissedTodos(name)
+                tags = tagList
+                tagNames = names
                 if (found != player.loaded) player.load(found)
             }
         }
@@ -404,6 +421,22 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    /** Runs a tag change on [io] with this memory's base, then shows the fresh tags and suggestions. */
+    private fun editTags(change: (String) -> Unit) {
+        if (base.isEmpty()) return
+        val name = base
+        io.execute {
+            change(name)
+            val tagList = meta.tags(name)
+            val names = meta.allTagNames()
+            runOnUiThread {
+                if (name != base) return@runOnUiThread
+                tags = tagList
+                tagNames = names
+            }
+        }
+    }
+
     /** [at] = epoch millis, or 0 to clear. [rule] = how it repeats, null for once. */
     private fun remind(at: Long, rule: Rule?) {
         if (base.isEmpty()) return
@@ -479,6 +512,10 @@ private fun ViewerScreen(
     keptTodos: Set<String>,
     dismissedTodos: Set<String>,
     onTodoState: (String, Int?) -> Unit,
+    tags: List<Tag>,
+    tagNames: List<Pair<String, Int>>,
+    onAddTag: (String, Int) -> Unit,
+    onRemoveTag: (String) -> Unit,
     onReadText: (force: Boolean) -> Unit,
     onBack: () -> Unit,
     onCaption: (String) -> Unit,
@@ -495,6 +532,7 @@ private fun ViewerScreen(
     var showText by remember { mutableStateOf(false) }
     var showTranscript by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf(false) }
+    var addingTag by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val events = remember(ocrText) { ocrText?.let(EventParser::parse).orEmpty() }
     val actions by produceState(emptyList<TextAction>(), ocrText) {
@@ -635,6 +673,29 @@ private fun ViewerScreen(
                         )
                     }
                 }
+                if (base.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tags.forEach { tag ->
+                            val remove = stringResource(R.string.tags_remove, tag.name)
+                            InputChip(
+                                selected = false,
+                                onClick = { onRemoveTag(tag.name) },
+                                label = { Text(tag.name, maxLines = 1) },
+                                avatar = if (tag.kind == Tag.PERSON) {
+                                    { Icon(Icons.Rounded.Person, contentDescription = null, Modifier.size(InputChipDefaults.AvatarSize)) }
+                                } else {
+                                    null
+                                },
+                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = remove, Modifier.size(InputChipDefaults.IconSize)) },
+                            )
+                        }
+                        AssistChip(
+                            onClick = { addingTag = true },
+                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            label = { Text(stringResource(R.string.tags_add)) },
+                        )
+                    }
+                }
                 // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
                 val split = remember(caption, ocrText, transcript) {
                     Todos.split(listOf(caption, transcript.orEmpty()), ocrText.orEmpty())
@@ -752,6 +813,13 @@ private fun ViewerScreen(
     }
 
     if (zoom) image?.let { ZoomView(it) { zoom = false } }
+    if (addingTag) {
+        TagDialog(
+            suggestions = tagNames.filter { (n, _) -> tags.none { it.name.equals(n, ignoreCase = true) } },
+            onAdd = { name, kind -> addingTag = false; onAddTag(name, kind) },
+            onDismiss = { addingTag = false },
+        )
+    }
     if (showText) TextSheet(ocrText, ocrBusy, onReadAgain = { onReadText(true) }, onDismiss = { showText = false })
     if (showTranscript) {
         TextSheet(
@@ -789,6 +857,54 @@ private fun ViewerScreen(
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** Type a tag (or pick one already in use), and say whether it is a person. */
+@Composable
+private fun TagDialog(suggestions: List<Pair<String, Int>>, onAdd: (String, Int) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var person by remember { mutableStateOf(false) }
+    val typed = text.trim()
+    val shown = remember(typed, suggestions) { suggestions.filter { it.first.contains(typed, ignoreCase = true) }.take(8) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.tags_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.tags_hint)) },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                )
+                FilterChip(
+                    selected = person,
+                    onClick = { person = !person },
+                    leadingIcon = { Icon(if (person) Icons.Rounded.Check else Icons.Rounded.Person, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tags_person)) },
+                )
+                if (shown.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        shown.forEach { (name, kind) ->
+                            SuggestionChip(
+                                onClick = { onAdd(name, kind) },
+                                label = { Text(name, maxLines = 1) },
+                                icon = if (kind == Tag.PERSON) ({ Icon(Icons.Rounded.Person, contentDescription = null) }) else null,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(typed, if (person) Tag.PERSON else Tag.PLAIN) }, enabled = typed.isNotEmpty()) {
+                Text(stringResource(R.string.tags_add_button))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.tags_cancel)) } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

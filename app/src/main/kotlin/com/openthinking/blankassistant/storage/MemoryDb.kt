@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 
 /** The SQLite file behind [MemoryMeta]. One helper per process. */
-class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 5) {
+class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 6) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -20,6 +20,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         db.execSQL("CREATE TABLE todo_done(base TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(base, item))")
         db.execSQL("CREATE TABLE todo_state(base TEXT NOT NULL, item TEXT NOT NULL, state INTEGER NOT NULL, PRIMARY KEY(base, item))")
         db.execSQL(EVENT_LINK)
+        db.execSQL(TAG)
         // One-time import of the old prefs. This runs inside the helper's create transaction, so a failure
         // rolls everything back and it simply runs again on the next open. The prefs file is left alone for one
         // release, but only as a frozen copy from upgrade time: later edits live here only.
@@ -38,6 +39,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         }
         if (oldVersion < 4) db.execSQL(EVENT_LINK)
         if (oldVersion < 5) createFts(db)
+        if (oldVersion < 6) db.execSQL(TAG)
     }
 
     /**
@@ -73,6 +75,9 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         // Calendar events a memory added. Event ids only mean something on this phone, so backups leave them out.
         private const val EVENT_LINK = "CREATE TABLE event_link(base TEXT NOT NULL, event_id INTEGER NOT NULL, PRIMARY KEY(base, event_id))"
 
+        // Tags on a memory; kind 0 = plain tag, 1 = person. NOCASE so "Sam" and "sam" are one tag (ASCII only; MemoryMeta.addTag covers the rest).
+        private const val TAG = "CREATE TABLE tag(base TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, kind INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(base, name))"
+
         @Synchronized
         fun get(context: Context): SQLiteDatabase =
             (helper ?: MemoryDb(context.applicationContext).also { helper = it }).writableDatabase
@@ -80,7 +85,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
 }
 
 /**
- * Writes the whole row, replacing what was there. Ticked to-dos are only added, never removed.
+ * Writes the whole row, replacing what was there. Ticked to-dos and tags are only added, never removed.
  * An upsert rather than INSERT OR REPLACE: REPLACE deletes the row without firing the delete trigger and gives it a
  * new rowid, which would leave stale entries in memory_fts.
  */
@@ -94,4 +99,5 @@ internal fun SQLiteDatabase.putRow(r: MemoryRow) {
     r.done.forEach { execSQL("INSERT OR IGNORE INTO todo_done(base, item) VALUES(?,?)", arrayOf(r.base, it)) }
     r.kept.forEach { execSQL("INSERT OR REPLACE INTO todo_state(base, item, state) VALUES(?,?,1)", arrayOf(r.base, it)) }
     r.dismissed.forEach { execSQL("INSERT OR REPLACE INTO todo_state(base, item, state) VALUES(?,?,2)", arrayOf(r.base, it)) }
+    r.tags.forEach { execSQL("INSERT OR IGNORE INTO tag(base, name, kind) VALUES(?,?,?)", arrayOf<Any>(r.base, it.name, it.kind)) }
 }

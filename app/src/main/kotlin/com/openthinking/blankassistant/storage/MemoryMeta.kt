@@ -111,6 +111,31 @@ class MemoryMeta(context: Context) {
 
     fun unlinkEvent(base: String, id: Long) = db.execSQL("DELETE FROM event_link WHERE base=? AND event_id=?", arrayOf<Any>(base, id))
 
+    /** This memory's tags, oldest first. */
+    fun tags(base: String): List<Tag> = db.rawQuery("SELECT name, kind FROM tag WHERE base=? ORDER BY rowid", arrayOf(base)).use { c ->
+        buildList { while (c.moveToNext()) add(Tag(c.getString(0), c.getInt(1))) }
+    }
+
+    /** Adds a tag, trimmed. If the memory already has it in any case, the first spelling stays and only the kind changes. */
+    fun addTag(base: String, name: String, kind: Int) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        val same = tags(base).firstOrNull { it.name.equals(n, ignoreCase = true) }
+        if (same == null) {
+            db.execSQL("INSERT OR IGNORE INTO tag(base, name, kind) VALUES(?,?,?)", arrayOf<Any>(base, n, kind))
+        } else {
+            db.execSQL("UPDATE tag SET kind=? WHERE base=? AND name=?", arrayOf<Any>(kind, base, same.name))
+        }
+    }
+
+    fun removeTag(base: String, name: String) = db.execSQL("DELETE FROM tag WHERE base=? AND name=?", arrayOf(base, name))
+
+    /** Every tag name in use with its kind, most used first, for suggestions. A name that is a person anywhere counts as a person. */
+    fun allTagNames(): List<Pair<String, Int>> =
+        db.rawQuery("SELECT name, MAX(kind) FROM tag GROUP BY name ORDER BY COUNT(*) DESC, name", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0) to c.getInt(1)) }
+        }
+
     fun forget(base: String) {
         db.beginTransaction()
         try {
@@ -118,6 +143,7 @@ class MemoryMeta(context: Context) {
             db.execSQL("DELETE FROM todo_done WHERE base=?", arrayOf(base))
             db.execSQL("DELETE FROM todo_state WHERE base=?", arrayOf(base))
             db.execSQL("DELETE FROM event_link WHERE base=?", arrayOf(base))
+            db.execSQL("DELETE FROM tag WHERE base=?", arrayOf(base))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -153,6 +179,10 @@ class MemoryMeta(context: Context) {
                 }
             }
         }
+        val tags = HashMap<String, MutableSet<Tag>>()
+        db.rawQuery("SELECT base, name, kind FROM tag ORDER BY rowid", null).use { c ->
+            while (c.moveToNext()) tags.getOrPut(c.getString(0)) { linkedSetOf() }.add(Tag(c.getString(1), c.getInt(2)))
+        }
         val rows = HashMap<String, MemoryRow>()
         db.rawQuery("SELECT base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat FROM memory", null).use { c ->
             fun str(i: Int) = if (c.isNull(i)) null else c.getString(i)
@@ -171,17 +201,19 @@ class MemoryMeta(context: Context) {
                     dismissed[base].orEmpty(),
                     c.getLong(7),
                     str(8),
+                    tags[base].orEmpty(),
                 )
             }
         }
-        // Ticks and to-do states can exist without a memory row (actions do not create one).
-        (done.keys + kept.keys + dismissed.keys).forEach { base ->
+        // Ticks, to-do states and tags can exist without a memory row (they do not create one).
+        (done.keys + kept.keys + dismissed.keys + tags.keys).forEach { base ->
             rows.getOrPut(base) {
                 MemoryRow(
                     base = base,
                     done = done[base].orEmpty(),
                     kept = kept[base].orEmpty(),
                     dismissed = dismissed[base].orEmpty(),
+                    tags = tags[base].orEmpty(),
                 )
             }
         }

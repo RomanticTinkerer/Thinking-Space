@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tags_add">Add tag</string>
+    <string name="tags_dialog_title">Add a tag</string>
+    <string name="tags_hint">Tag or name</string>
+    <string name="tags_person">Person</string>
+    <string name="tags_add_button">Add</string>
+    <string name="tags_cancel">Cancel</string>
+    <string name="tags_remove">Remove %1$s</string>
+</resources>
