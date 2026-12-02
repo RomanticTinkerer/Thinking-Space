@@ -63,6 +63,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -157,12 +159,16 @@ import android.text.format.DateUtils
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.ui.platform.LocalContext
+import com.openthinking.blankassistant.share.Export
 import com.openthinking.blankassistant.today.Agenda
 import com.openthinking.blankassistant.today.Agendas
 import com.openthinking.blankassistant.today.Entry
 import com.openthinking.blankassistant.today.Kind
 import com.openthinking.blankassistant.ui.appPrefs
+import java.text.SimpleDateFormat
 import java.time.ZoneId
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -197,6 +203,13 @@ class GalleryActivity : ComponentActivity() {
     // A delete waiting for its Undo snackbar to run out. Hidden from the list until it is committed.
     private var pendingDelete by mutableStateOf(emptyList<Shot>())
     private var deleteTick by mutableIntStateOf(0)
+
+    private val createZipDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        runExport(uri, isPdf = false)
+    }
+    private val createPdfDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        runExport(uri, isPdf = true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -246,6 +259,8 @@ class GalleryActivity : ComponentActivity() {
                         chosen.forEach { meta.setPinned(it.baseName, pin) }
                         io.execute(::reload)
                     },
+                    onExportZip = { startExport(it, isPdf = false) },
+                    onExportPdf = { startExport(it, isPdf = true) },
                     onSetDefault = role::launch,
                     onSetup = { startActivity(Intent(this, MainActivity::class.java)) },
                     onTodo = { shot, item, done ->
@@ -328,6 +343,32 @@ class GalleryActivity : ComponentActivity() {
         if (pendingDelete.isEmpty()) return
         pendingDelete = emptyList()
         io.execute(::reload)
+    }
+
+    private fun startExport(chosen: List<Shot>, isPdf: Boolean) {
+        if (chosen.isEmpty()) return
+        exportHandoff = chosen
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        if (isPdf) createPdfDoc.launch("ThinkingSpace-$today.pdf")
+        else createZipDoc.launch("ThinkingSpace-$today.zip")
+    }
+
+    private fun runExport(uri: Uri?, isPdf: Boolean) {
+        val items = exportHandoff
+        exportHandoff = emptyList()
+        if (uri == null || items.isEmpty()) return
+        val app = applicationContext
+        io.execute {
+            val result = if (isPdf) Export.pdf(app, uri, items) else Export.markdownZip(app, uri, items)
+            val msg = if (result.isSuccess) {
+                if (items.size == 1) "Exported 1 memory" else "Exported ${items.size} memories"
+            } else {
+                "Export failed"
+            }
+            runOnUiThread {
+                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun reload() {
@@ -440,6 +481,9 @@ private const val PREF_TODO_BY_DEADLINE = "todo_by_deadline"
 /** Set by the viewer's Delete just before it opens the gallery, which then deletes it with Undo. */
 internal var deleteHandoff: Uri? = null
 
+/** Selected memories waiting for the system document picker to return a destination Uri. */
+private var exportHandoff: List<Shot> = emptyList()
+
 /** Same split as the viewer: the user's own words are to-dos, screenshot-only ones wait as suggestions until added or hidden. */
 private fun Shot.withTodos(): Shot {
     val split = Todos.split(listOf(caption, transcript), ocrText)
@@ -490,6 +534,8 @@ private fun GalleryScreen(
     pendingDeleteCount: Int,
     deleteTick: Int,
     onPin: (List<Shot>, Boolean) -> Unit,
+    onExportZip: (List<Shot>) -> Unit,
+    onExportPdf: (List<Shot>) -> Unit,
     onSetDefault: () -> Unit,
     onSetup: () -> Unit,
     onTodo: (Shot, String, Boolean) -> Unit,
@@ -524,6 +570,7 @@ private fun GalleryScreen(
     var query by remember { mutableStateOf("") }
     var tabKey by rememberSaveable { mutableStateOf("all") }
     var layoutMenu by remember { mutableStateOf(false) }
+    var exportMenu by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var todoJob by remember { mutableStateOf<Job?>(null) }
@@ -638,6 +685,33 @@ private fun GalleryScreen(
                                 if (allPinned) Icons.Rounded.StarBorder else Icons.Rounded.Star,
                                 contentDescription = if (allPinned) "Unpin selected" else "Pin selected",
                             )
+                        }
+                        Box {
+                            IconButton(onClick = { exportMenu = true }) {
+                                Icon(Icons.Rounded.IosShare, contentDescription = "Export")
+                            }
+                            DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Markdown (zip)") },
+                                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                                    onClick = {
+                                        exportMenu = false
+                                        val picked = chosen
+                                        selected = emptySet()
+                                        onExportZip(picked)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("PDF") },
+                                    leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                                    onClick = {
+                                        exportMenu = false
+                                        val picked = chosen
+                                        selected = emptySet()
+                                        onExportPdf(picked)
+                                    },
+                                )
+                            }
                         }
                         IconButton(onClick = { selected = emptySet(); onDelete(chosen) }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete selected")
