@@ -141,6 +141,7 @@ import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.storage.MemoryRow
 import com.openthinking.blankassistant.ui.OtsTheme
+import com.openthinking.blankassistant.text.Titles
 import com.openthinking.blankassistant.text.Todos
 import com.openthinking.blankassistant.work.Processor
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -506,7 +507,7 @@ private fun GalleryScreen(
         val all = shots.orEmpty()
         Agendas.build(
             reminders = all.filter { it.remindAt > 0 }.map { s ->
-                val title = s.caption.lineSequence().firstOrNull { it.isNotBlank() } ?: s.todos.firstOrNull() ?: fallbackTitle
+                val title = Titles.of(s.caption, s.ocrText) ?: s.todos.firstOrNull() ?: fallbackTitle
                 Entry(s.baseName, title, s.remindAt, Kind.REMINDER)
             },
             dueTodos = all.flatMap { s ->
@@ -950,8 +951,9 @@ private fun TodoList(
                     Box(Modifier.size(44.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                         thumb?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     }
+                    val title = remember(shot.caption, shot.ocrText) { Titles.of(shot.caption, shot.ocrText) }
                     Text(
-                        shot.caption.lineSequence().firstOrNull { it.isNotBlank() } ?: shot.appLabel.ifEmpty { "Screenshot" },
+                        title ?: shot.appLabel.ifEmpty { "Screenshot" },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1314,14 +1316,18 @@ private fun ShotCard(
                     )
                 }
             }
-            if (shot.caption.isNotBlank() && !compact) {
-                Text(
-                    shot.caption,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                )
+            if (!compact) {
+                // The full caption if there is one, else a short title from the screenshot's text.
+                val title = remember(shot.caption, shot.ocrText) { shot.caption.ifBlank { null } ?: Titles.of(null, shot.ocrText) }
+                if (title != null) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
             }
         }
     }
