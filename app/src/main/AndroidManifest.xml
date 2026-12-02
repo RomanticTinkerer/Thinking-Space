@@ -148,6 +148,7 @@
         </service>
 
         <receiver android:name=".reminder.Reminders$ReminderReceiver" android:exported="false" />
+        <receiver android:name=".reminder.Digest$DigestReceiver" android:exported="false" />
         <receiver
             android:name=".reminder.Reminders$BootReceiver"
             android:exported="false">

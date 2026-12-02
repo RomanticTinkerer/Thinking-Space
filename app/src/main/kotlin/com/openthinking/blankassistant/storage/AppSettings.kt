@@ -11,6 +11,8 @@ object AppSettings {
     const val CROP_OUTLINE = "crop_outline"
     const val CALENDAR_ID = "calendar_id"
     const val CALENDAR_NOTES = "calendar_notes"
+    const val DIGEST = "digest"
+    const val DIGEST_MINUTE = "digest_minute"
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
@@ -30,4 +32,10 @@ object AppSettings {
     /** Copy screenshot text into calendar events. Off by default for privacy. */
     fun calendarNotes(context: Context): Boolean = prefs(context).getBoolean(CALENDAR_NOTES, false)
     fun setCalendarNotes(context: Context, enabled: Boolean) = prefs(context).edit().putBoolean(CALENDAR_NOTES, enabled).apply()
+
+    /** The morning summary notification. Off by default. */
+    fun digest(context: Context): Boolean = prefs(context).getBoolean(DIGEST, false)
+
+    /** When the morning summary comes, in minutes after midnight (8:00 by default). */
+    fun digestMinute(context: Context): Int = prefs(context).getInt(DIGEST_MINUTE, 8 * 60)
 }

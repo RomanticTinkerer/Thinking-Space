@@ -280,6 +280,7 @@ object Reminders {
             val pending = goAsync()
             Thread {
                 try {
+                    Digest.arm(context)
                     rearm(context)
                 } finally {
                     pending.finish()

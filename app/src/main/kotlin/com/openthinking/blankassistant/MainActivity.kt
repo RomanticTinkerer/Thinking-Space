@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.CalendarContract
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -48,10 +49,13 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -64,8 +68,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,6 +89,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.openthinking.blankassistant.asr.Transcriber
+import com.openthinking.blankassistant.reminder.Digest
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.Backup
 import com.openthinking.blankassistant.storage.MemoryMeta
@@ -94,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -341,6 +350,13 @@ private fun SettingsScreen(
     var calendarNotes by remember { mutableStateOf(AppSettings.calendarNotes(context)) }
     var rememberedCalendarId by remember { mutableStateOf(AppSettings.calendarId(context)) }
     var transcribe by remember { mutableStateOf(prefs.getBoolean(Transcriber.PREF_KEY, true)) }
+    var digest by remember { mutableStateOf(AppSettings.digest(context)) }
+    var digestMinute by remember { mutableStateOf(AppSettings.digestMinute(context)) }
+    var pickDigestTime by remember { mutableStateOf(false) }
+    val digestTime = remember(digestMinute) {
+        val c = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, digestMinute / 60); set(Calendar.MINUTE, digestMinute % 60) }
+        DateFormat.getTimeFormat(context).format(c.time)
+    }
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
@@ -439,6 +455,27 @@ private fun SettingsScreen(
                             if (isDefault) "Test screen capture without holding the power button." else "Set Thinking Space as default assistant first.",
                             onClick = if (isDefault) onTryCapture else null,
                         )
+                    },
+                )
+            }
+            item {
+                Section(
+                    "Morning summary",
+                    {
+                        SettingRow(
+                            Icons.Rounded.WbSunny, "Morning summary",
+                            "One quiet notification each morning with today's reminders and to-dos.",
+                            onClick = {
+                                digest = !digest
+                                prefs.edit().putBoolean(AppSettings.DIGEST, digest).apply()
+                                Digest.arm(context)
+                                if (digest && !hasNotification) onNotification()
+                            },
+                            trailing = { Switch(checked = digest, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        SettingRow(Icons.Rounded.Schedule, "Time", digestTime, onClick = { pickDigestTime = true })
                     },
                 )
             }
@@ -600,6 +637,30 @@ private fun SettingsScreen(
                 )
             }
         }
+    }
+    if (pickDigestTime) {
+        TimeDialog(digestMinute, onDismiss = { pickDigestTime = false }) {
+            pickDigestTime = false
+            digestMinute = it
+            prefs.edit().putInt(AppSettings.DIGEST_MINUTE, it).apply()
+            Digest.arm(context)
+        }
+    }
+}
+
+/** Picks a time of day; hands back minutes after midnight. Follows the phone's 12 or 24 hour setting. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeDialog(minute: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    val context = LocalContext.current
+    val state = rememberTimePickerState(minute / 60, minute % 60, DateFormat.is24HourFormat(context))
+    TimePickerDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Morning summary time") },
+        confirmButton = { TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) { Text("Set") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    ) {
+        TimePicker(state)
     }
 }
 
