@@ -19,8 +19,10 @@ import java.util.Calendar
 import timber.log.Timber
 import com.openthinking.blankassistant.R
 import com.openthinking.blankassistant.ViewerActivity
+import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
+import com.openthinking.blankassistant.text.Titles
 
 /**
  * "Remind me about this screenshot": one alarm per screenshot, set like a clock alarm (exact, shown in the
@@ -46,6 +48,16 @@ object Reminders {
         }
         if (c.timeInMillis <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_YEAR, 1)
         return c.timeInMillis
+    }
+
+    /**
+     * Moves a time the app picked by itself (snooze, an event's default alarm) out of quiet hours.
+     * Never use it on a time the user chose. Keeps [at] if the shift would land at or after [before].
+     */
+    fun quiet(context: Context, at: Long, before: Long = Long.MAX_VALUE): Long {
+        if (!AppSettings.quiet(context)) return at
+        val shifted = Quiet.shift(at, AppSettings.quietStart(context), AppSettings.quietEnd(context), ZoneId.systemDefault())
+        return if (shifted < before) shifted else at
     }
 
     fun schedule(context: Context, image: Uri, base: String, at: Long) {
@@ -203,10 +215,10 @@ object Reminders {
         ).build()
 
         val meta = MemoryMeta(context)
-        val caption = meta.caption(base)
-        val text = caption.ifBlank {
-            meta.ocr(base)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-        }.ifBlank { context.getString(R.string.notif_reminder_body) }
+        val caption = meta.caption(base).trim()
+        val title = Titles.of(caption, meta.ocr(base)) ?: context.getString(R.string.notif_reminder)
+        // The full caption when the title had to cut it, otherwise the plain line.
+        val text = caption.takeIf { it.isNotEmpty() && it != title } ?: context.getString(R.string.notif_reminder_body)
 
         val thumbnail = runCatching {
             context.contentResolver.loadThumbnail(image, Size(512, 512), null)
@@ -220,7 +232,7 @@ object Reminders {
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(context.getString(R.string.notif_reminder))
+            .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
             .setAutoCancel(true)
@@ -261,7 +273,7 @@ object Reminders {
                     context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
                 }
                 ACTION_SNOOZE -> {
-                    val at = hoursFromNow(1)
+                    val at = quiet(context, hoursFromNow(1))
                     if (MemoryMeta(context).repeat(base) == null) {
                         schedule(context, image, base, at)
                     } else {

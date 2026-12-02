@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
+import android.text.format.DateFormat
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -57,6 +58,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Date
 
 /**
  * One assistant invocation (hold power button, etc.).
@@ -315,10 +317,13 @@ class AssistSession(sessionContext: Context) :
     override fun onCalendar() = completeWith(Pending.CALENDAR)
 
     override fun onEventRemind(on: Boolean) {
-        val alarm = if (on) event?.reminderOptions()?.default() else null
-        eventRemindAt = alarm?.at ?: 0L
+        val e = if (on) event else null
+        val alarm = e?.reminderOptions()?.default()
+        // The app picked this time, so it moves out of quiet hours, but never past the event itself.
+        eventRemindAt = if (e != null && alarm != null) Reminders.quiet(context, alarm.at, before = e.start) else 0L
         if (alarm != null) {
-            toast(context.getString(R.string.msg_alarm_set, alarm.label.lowercase()))
+            val label = if (eventRemindAt == alarm.at) alarm.label.lowercase() else DateFormat.getTimeFormat(context).format(Date(eventRemindAt))
+            toast(context.getString(R.string.msg_alarm_set, label))
             warnIfNoNotifications()
         }
     }

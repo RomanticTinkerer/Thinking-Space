@@ -13,6 +13,9 @@ object AppSettings {
     const val CALENDAR_NOTES = "calendar_notes"
     const val DIGEST = "digest"
     const val DIGEST_MINUTE = "digest_minute"
+    const val QUIET = "quiet"
+    const val QUIET_START = "quiet_start"
+    const val QUIET_END = "quiet_end"
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
@@ -38,4 +41,11 @@ object AppSettings {
 
     /** When the morning summary comes, in minutes after midnight (8:00 by default). */
     fun digestMinute(context: Context): Int = prefs(context).getInt(DIGEST_MINUTE, 8 * 60)
+
+    /** Quiet hours: times the app picks by itself skip this window. Off by default. */
+    fun quiet(context: Context): Boolean = prefs(context).getBoolean(QUIET, false)
+
+    /** Quiet hours start and end, in minutes after midnight (22:00 to 7:00 by default). */
+    fun quietStart(context: Context): Int = prefs(context).getInt(QUIET_START, 22 * 60)
+    fun quietEnd(context: Context): Int = prefs(context).getInt(QUIET_END, 7 * 60)
 }

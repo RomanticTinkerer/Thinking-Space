@@ -4,6 +4,7 @@ package com.openthinking.blankassistant
 
 import android.Manifest
 import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DarkMode
@@ -353,10 +355,10 @@ private fun SettingsScreen(
     var digest by remember { mutableStateOf(AppSettings.digest(context)) }
     var digestMinute by remember { mutableStateOf(AppSettings.digestMinute(context)) }
     var pickDigestTime by remember { mutableStateOf(false) }
-    val digestTime = remember(digestMinute) {
-        val c = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, digestMinute / 60); set(Calendar.MINUTE, digestMinute % 60) }
-        DateFormat.getTimeFormat(context).format(c.time)
-    }
+    var quiet by remember { mutableStateOf(AppSettings.quiet(context)) }
+    var quietStart by remember { mutableStateOf(AppSettings.quietStart(context)) }
+    var quietEnd by remember { mutableStateOf(AppSettings.quietEnd(context)) }
+    var pickQuiet by remember { mutableStateOf<String?>(null) } // the pref key being picked
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
@@ -475,7 +477,26 @@ private fun SettingsScreen(
                         )
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "Time", digestTime, onClick = { pickDigestTime = true })
+                        SettingRow(Icons.Rounded.Schedule, "Time", timeText(context, digestMinute), onClick = { pickDigestTime = true })
+                    },
+                )
+            }
+            item {
+                Section(
+                    "Quiet hours",
+                    {
+                        SettingRow(
+                            Icons.Rounded.Bedtime, "Quiet hours",
+                            "Snooze and the alarm Remind me picks for an event wait until quiet hours end. Times you pick yourself stay as they are.",
+                            onClick = { quiet = !quiet; prefs.edit().putBoolean(AppSettings.QUIET, quiet).apply() },
+                            trailing = { Switch(checked = quiet, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        SettingRow(Icons.Rounded.Schedule, "From", timeText(context, quietStart), onClick = { pickQuiet = AppSettings.QUIET_START })
+                    },
+                    {
+                        SettingRow(Icons.Rounded.Schedule, "To", timeText(context, quietEnd), onClick = { pickQuiet = AppSettings.QUIET_END })
                     },
                 )
             }
@@ -639,24 +660,38 @@ private fun SettingsScreen(
         }
     }
     if (pickDigestTime) {
-        TimeDialog(digestMinute, onDismiss = { pickDigestTime = false }) {
+        TimeDialog("Morning summary time", digestMinute, onDismiss = { pickDigestTime = false }) {
             pickDigestTime = false
             digestMinute = it
             prefs.edit().putInt(AppSettings.DIGEST_MINUTE, it).apply()
             Digest.arm(context)
         }
     }
+    pickQuiet?.let { key ->
+        val isStart = key == AppSettings.QUIET_START
+        TimeDialog(if (isStart) "Quiet hours start" else "Quiet hours end", if (isStart) quietStart else quietEnd, onDismiss = { pickQuiet = null }) {
+            pickQuiet = null
+            if (isStart) quietStart = it else quietEnd = it
+            prefs.edit().putInt(key, it).apply()
+        }
+    }
+}
+
+/** Minutes after midnight as the phone shows a time, like 7:00 AM or 07:00. */
+private fun timeText(context: Context, minute: Int): String {
+    val c = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, minute / 60); set(Calendar.MINUTE, minute % 60) }
+    return DateFormat.getTimeFormat(context).format(c.time)
 }
 
 /** Picks a time of day; hands back minutes after midnight. Follows the phone's 12 or 24 hour setting. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeDialog(minute: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+private fun TimeDialog(title: String, minute: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
     val context = LocalContext.current
     val state = rememberTimePickerState(minute / 60, minute % 60, DateFormat.is24HourFormat(context))
     TimePickerDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Morning summary time") },
+        title = { Text(title) },
         confirmButton = { TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) { Text("Set") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     ) {
