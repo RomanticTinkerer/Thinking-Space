@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -453,7 +454,7 @@ private fun Shot.withTodos(): Shot {
 /** The two parts of the home screen, switched by the dock at the bottom. */
 private enum class Section { Memories, Todos }
 
-/** One tab: All, Pinned, Voice notes, and (if switched on) one per app the screenshots were taken in. */
+/** One tab: All, Pinned, PDFs (if any exist), Voice notes, and (if switched on) one per app the screenshots were taken in. */
 private class Tab(val key: String, val label: String, val icon: ImageVector)
 
 /** Six ways to lay the memories out. */
@@ -558,6 +559,7 @@ private fun GalleryScreen(
         buildList {
             add(Tab("all", "All", Icons.Rounded.PhotoLibrary))
             add(Tab("pinned", "Pinned", Icons.Rounded.Star))
+            if (shots.orEmpty().any { it.pdfUri != null }) add(Tab("pdf", "PDFs", Icons.Rounded.PictureAsPdf))
             add(Tab("voice", "Voice notes", Icons.Rounded.Mic))
             if (groupByApp) {
                 shots.orEmpty().filter { it.app.isNotEmpty() }.groupBy { it.app }.entries
@@ -566,14 +568,14 @@ private fun GalleryScreen(
             }
         }
     }
-    val tab = tabs.firstOrNull { it.key == tabKey } ?: tabs.first() // an app tab that is gone falls back to All
+    val tab = tabs.firstOrNull { it.key == tabKey } ?: tabs.first() // a tab that is gone falls back to All
     val selecting = selected.isNotEmpty()
     val chosen = shots.orEmpty().filter { it.uri in selected }
     BackHandler(enabled = selecting) { selected = emptySet() }
 
     val visible = shots.orEmpty().filter {
-        (tab.key == "all" || (tab.key == "pinned" && it.pinned) || (tab.key == "voice" && it.noteUri != null) ||
-            tab.key == "app:${it.app}") &&
+        (tab.key == "all" || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
+            (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}") &&
             (query.isBlank() ||
                 it.caption.contains(query.trim(), ignoreCase = true) ||
                 it.ocrText.contains(query.trim(), ignoreCase = true) ||
@@ -1315,6 +1317,20 @@ private fun ShotCard(
                             .size(18.dp),
                     )
                 }
+                if (shot.pdfUri != null) {
+                    Icon(
+                        Icons.Rounded.PictureAsPdf,
+                        contentDescription = "Has a PDF",
+                        tint = scheme.onSecondary,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                            .background(scheme.secondary)
+                            .padding(9.dp)
+                            .size(18.dp),
+                    )
+                }
             }
             if (!compact) {
                 // The full caption if there is one, else a short title from the screenshot's text.
@@ -1391,6 +1407,7 @@ private fun ShotRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (shot.pinned) Icon(Icons.Rounded.Star, contentDescription = "Pinned", tint = scheme.tertiary, modifier = Modifier.size(18.dp))
                     if (shot.noteUri != null) Icon(Icons.Rounded.Mic, contentDescription = "Has a voice note", tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    if (shot.pdfUri != null) Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Has a PDF", tint = scheme.secondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
