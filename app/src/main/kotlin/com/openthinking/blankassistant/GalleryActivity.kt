@@ -145,6 +145,8 @@ import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.storage.MemoryRow
+import com.openthinking.blankassistant.storage.Tag
+import androidx.compose.material.icons.rounded.Person
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.text.Titles
 import com.openthinking.blankassistant.text.Todos
@@ -195,6 +197,7 @@ class GalleryActivity : ComponentActivity() {
     private val asrIo = Executors.newSingleThreadExecutor() // speech to text is slow and heavy; its own lane
     private val transcribing = AtomicBoolean(false)
     private var shots by mutableStateOf<List<Shot>?>(null)
+    private var tags by mutableStateOf(emptyMap<String, List<Tag>>()) // memory base name -> its tags
     private var isDefault by mutableStateOf(true)
     private var unscanned by mutableIntStateOf(0)
     private var untranscribed by mutableIntStateOf(0)
@@ -223,6 +226,7 @@ class GalleryActivity : ComponentActivity() {
             OtsTheme {
                 GalleryScreen(
                     shots = shots,
+                    tags = tags,
                     unscanned = unscanned,
                     untranscribed = untranscribed,
                     noteOpen = noteOpen,
@@ -403,6 +407,7 @@ class GalleryActivity : ComponentActivity() {
             if (isDestroyed) return@runOnUiThread
             val hidden = pendingDelete.map { it.uri }.toSet()
             shots = list.filter { it.uri !in hidden }
+            tags = rows.mapValues { it.value.tags.toList() }
             // The viewer's Delete hands its memory back through deleteHandoff (in this process, never the intent:
             // this screen is exported, so an intent could come from any app). Read here so a recreate can't lose it.
             deleteHandoff?.let { wanted ->
@@ -516,6 +521,7 @@ private enum class GalleryLayout(val label: String, val icon: ImageVector) {
 @Composable
 private fun GalleryScreen(
     shots: List<Shot>?,
+    tags: Map<String, List<Tag>>,
     unscanned: Int,
     untranscribed: Int,
     noteOpen: Boolean,
@@ -616,12 +622,17 @@ private fun GalleryScreen(
         onTodoState(shot, item, state)
         offerUndo(if (state == MemoryMeta.STATE_KEPT) addedMsg else hiddenMsg) { onTodoState(shot, item, null) }
     }
-    val tabs = remember(shots, groupByApp) {
+    val tabs = remember(shots, groupByApp, tags) {
         buildList {
             add(Tab("all", "All", Icons.Rounded.PhotoLibrary))
             add(Tab("pinned", "Pinned", Icons.Rounded.Star))
             if (shots.orEmpty().any { it.pdfUri != null }) add(Tab("pdf", "PDFs", Icons.Rounded.PictureAsPdf))
             add(Tab("voice", "Voice notes", Icons.Rounded.Mic))
+            // One per person tagged on a memory, the most tagged first. Names match in any case.
+            shots.orEmpty().flatMap { s -> tags[s.baseName].orEmpty().filter { it.kind == Tag.PERSON } }
+                .groupBy { it.name.lowercase() }.values
+                .sortedByDescending { it.size }
+                .forEach { add(Tab("person:${it.first().name}", it.first().name, Icons.Rounded.Person)) }
             if (groupByApp) {
                 shots.orEmpty().filter { it.app.isNotEmpty() }.groupBy { it.app }.entries
                     .sortedByDescending { it.value.size }
@@ -636,12 +647,14 @@ private fun GalleryScreen(
 
     val visible = shots.orEmpty().filter {
         (tab.key == "all" || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
-            (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}") &&
+            (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}" ||
+            tags[it.baseName].orEmpty().any { t -> t.kind == Tag.PERSON && tab.key.equals("person:${t.name}", ignoreCase = true) }) &&
             (!todosOnly || it.todos.isNotEmpty()) &&
             (query.isBlank() || it.baseName in ftsHits ||
                 it.caption.contains(query.trim(), ignoreCase = true) ||
                 it.ocrText.contains(query.trim(), ignoreCase = true) ||
-                it.transcript.contains(query.trim(), ignoreCase = true))
+                it.transcript.contains(query.trim(), ignoreCase = true) ||
+                tags[it.baseName].orEmpty().any { t -> t.name.contains(query.trim(), ignoreCase = true) })
     }
 
     // A soft wash of the theme's colour at the top that settles into the plain surface lower down.
@@ -761,7 +774,7 @@ private fun GalleryScreen(
     ) { padding ->
         when {
             shots == null -> Unit
-            section == Section.Todos -> TodoList(shots, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
+            section == Section.Todos -> TodoList(shots, tags, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
             shots.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
@@ -975,6 +988,7 @@ private fun Dock(section: Section, openTodos: Int, onSection: (Section) -> Unit)
 @Composable
 private fun TodoList(
     shots: List<Shot>,
+    tags: Map<String, List<Tag>>,
     dues: Map<Pair<String, String>, Long>,
     now: Long,
     byDeadline: Boolean,
@@ -1112,10 +1126,22 @@ private fun TodoList(
                             Checkbox(checked = done, onCheckedChange = { onTodo(shot, item, it) })
                             Text(
                                 item,
+                                modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyLarge,
                                 textDecoration = if (done) TextDecoration.LineThrough else null,
                                 color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             )
+                            // The people tagged on the memory this came from.
+                            tags[shot.baseName].orEmpty().filter { it.kind == Tag.PERSON }.forEach { person ->
+                                Surface(
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ) {
+                                    Text(person.name, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
