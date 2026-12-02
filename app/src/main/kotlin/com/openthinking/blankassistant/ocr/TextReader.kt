@@ -6,6 +6,7 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.net.Uri
 import timber.log.Timber
 import java.io.Closeable
@@ -29,28 +30,31 @@ class TextReader(context: Context) : Closeable {
 
     private class Models(val det: OrtSession, val rec: OrtSession, val chars: List<String>)
 
-    /** One line of text found in the image, in image pixels. */
-    private class Piece(val left: Float, val top: Float, val right: Float, val bottom: Float, val text: String)
+    /** One line of text found in the image, with its box in bitmap pixels. */
+    data class Piece(val text: String, val box: Rect)
+
+    /** False when the models failed to load; [read] then gives "" for everything. */
+    val loaded get() = models != null
+
+    /** Recognised lines with their boxes in bitmap pixels, or empty when none or the engine could not run. */
+    fun readPieces(bitmap: Bitmap): List<Piece> {
+        val m = models ?: return emptyList()
+        return try {
+            // On a phone screenshot the top strip is the status bar (clock, signal, battery): not content.
+            val top = if (bitmap.height >= 1.7f * bitmap.width) STATUS_BAR_FRACTION * bitmap.height else 0f
+            find(m, bitmap).filter { it[3] >= top }.mapNotNull { recognise(m, bitmap, it) }
+        } catch (e: Throwable) {
+            // ponytail: an image that blows up (say, out of memory) is stored as "no text"; "Read again" retries it
+            Timber.e(e, "OCR failed")
+            emptyList()
+        }
+    }
 
     /**
      * Recognised text, or "" when there is none or the engine could not run. Paragraphs are
      * separated by a blank line, lines inside a paragraph by a line break.
      */
-    /** False when the models failed to load; [read] then gives "" for everything. */
-    val loaded get() = models != null
-
-    fun read(bitmap: Bitmap): String {
-        val m = models ?: return ""
-        return try {
-            // On a phone screenshot the top strip is the status bar (clock, signal, battery): not content.
-            val top = if (bitmap.height >= 1.7f * bitmap.width) STATUS_BAR_FRACTION * bitmap.height else 0f
-            layout(find(m, bitmap).filter { it[3] >= top }.mapNotNull { recognise(m, bitmap, it) })
-        } catch (e: Throwable) {
-            // ponytail: an image that blows up (say, out of memory) is stored as "no text"; "Read again" retries it
-            Timber.e(e, "OCR failed")
-            ""
-        }
-    }
+    fun read(bitmap: Bitmap): String = layout(readPieces(bitmap))
 
     // --- 1. find the text: a DB text detector gives a "how texty is this pixel" map ---
 
@@ -196,23 +200,23 @@ class TextReader(context: Context) : Closeable {
         }
         // Icons and textures also fire the detector. Their "text" is short and the reader is unsure about it.
         if (!text.any(Char::isLetterOrDigit) || confidence < MIN_CONFIDENCE || (text.length == 1 && confidence < 0.8f)) return null
-        return Piece(box[0], box[1], box[2], box[3], text)
+        return Piece(text, Rect(x0, y0, x0 + cw, y0 + ch))
     }
 
     // --- 3. put the pieces back in reading order ---
 
     private fun layout(pieces: List<Piece>): String {
-        class Row(var top: Float, var bottom: Float, val items: MutableList<Piece>)
+        class Row(var top: Int, var bottom: Int, val items: MutableList<Piece>)
         val rows = ArrayList<Row>()
-        for (p in pieces.sortedBy { it.top + it.bottom }) {
-            val height = p.bottom - p.top
+        for (p in pieces.sortedBy { it.box.top + it.box.bottom }) {
+            val height = p.box.height()
             val row = rows.lastOrNull { r ->
-                min(r.bottom, p.bottom) - max(r.top, p.top) > 0.5f * min(height, r.bottom - r.top)
+                min(r.bottom, p.box.bottom) - max(r.top, p.box.top) > 0.5f * min(height, r.bottom - r.top)
             }
-            if (row == null) rows += Row(p.top, p.bottom, mutableListOf(p)) else {
+            if (row == null) rows += Row(p.box.top, p.box.bottom, mutableListOf(p)) else {
                 row.items += p
-                row.top = min(row.top, p.top)
-                row.bottom = max(row.bottom, p.bottom)
+                row.top = min(row.top, p.box.top)
+                row.bottom = max(row.bottom, p.box.bottom)
             }
         }
         rows.sortBy { it.top }
@@ -222,7 +226,7 @@ class TextReader(context: Context) : Closeable {
                 val gap = r.top - rows[i - 1].bottom
                 sb.append(if (gap > PARAGRAPH_GAP * min(r.bottom - r.top, rows[i - 1].bottom - rows[i - 1].top)) "\n\n" else "\n")
             }
-            sb.append(r.items.sortedBy { it.left }.joinToString(" ") { it.text })
+            sb.append(r.items.sortedBy { it.box.left }.joinToString(" ") { it.text })
         }
         return sb.toString()
     }
