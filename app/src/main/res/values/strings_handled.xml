@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chip_mark_done">Mark done</string>
+    <string name="chip_done">Done</string>
+    <string name="repeat_title">Repeat</string>
+    <string name="repeat_never">Never</string>
+    <string name="repeat_daily">Daily</string>
+    <string name="repeat_weekly">Weekly</string>
+    <string name="repeat_monthly">Monthly</string>
+    <string name="repeat_yearly">Yearly</string>
+    <!-- Reminder chip with its repeat, e.g. "Reminder Dec 3, 9:00 AM · Daily" -->
+    <string name="chip_reminder_repeat">%1$s · %2$s</string>
+</resources>

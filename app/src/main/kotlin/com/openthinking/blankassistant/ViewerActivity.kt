@@ -148,6 +148,10 @@ import com.openthinking.blankassistant.events.CalendarEvent
 import com.openthinking.blankassistant.events.EventParser
 import com.openthinking.blankassistant.ocr.TextReader
 import com.openthinking.blankassistant.reminder.Reminders
+import com.openthinking.blankassistant.reminder.Rule
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.ui.OtsTheme
@@ -174,6 +178,11 @@ class ViewerActivity : ComponentActivity() {
     private var caption by mutableStateOf("")
     private var pinned by mutableStateOf(false)
     private var remindAt by mutableLongStateOf(0L)
+    private var repeat by mutableStateOf<Rule?>(null)
+    private var handledAt by mutableLongStateOf(0L)
+
+    // A new reminder, or the next repeat firing, clears the handled time, so any handled time means done.
+    private val done get() = handledAt > 0L
     private var ocrText by mutableStateOf<String?>(null) // null = not scanned yet
     private var ocrBusy by mutableStateOf(false)
     private var transcript by mutableStateOf<String?>(null) // null = not written out yet
@@ -199,6 +208,9 @@ class ViewerActivity : ComponentActivity() {
                     caption = caption,
                     pinned = pinned,
                     remindAt = remindAt,
+                    repeat = repeat,
+                    done = done,
+                    onDone = ::toggleDone,
                     ocrText = ocrText,
                     ocrBusy = ocrBusy,
                     transcript = transcript,
@@ -271,6 +283,8 @@ class ViewerActivity : ComponentActivity() {
             val bitmap = decode()
             val found = CaptureStore.findNote(this, uri)
             val name = CaptureStore.displayName(this, uri)?.removeSuffix(".png").orEmpty()
+            val handled = meta.handledAt(name)
+            val rule = meta.repeat(name)
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 base = name
@@ -279,6 +293,8 @@ class ViewerActivity : ComponentActivity() {
                 caption = meta.caption(name)
                 pinned = meta.pinned(name)
                 remindAt = meta.reminderAt(name).takeIf { it > System.currentTimeMillis() } ?: 0L
+                handledAt = handled
+                repeat = rule
                 ocrText = meta.ocr(name)
                 transcript = meta.transcript(name)
                 doneTodos = meta.doneTodos(name)
@@ -375,20 +391,41 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
-    /** [at] = epoch millis, or 0 to clear. */
-    private fun remind(at: Long) {
+    /** [at] = epoch millis, or 0 to clear. [rule] = how it repeats, null for once. */
+    private fun remind(at: Long, rule: Rule?) {
         if (base.isEmpty()) return
-        if (at == 0L) {
-            Reminders.cancel(this, uri, base)
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-            }
-            Reminders.schedule(this, uri, base, at)
+        val name = base
+        if (at > 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         }
+        io.execute {
+            if (at == 0L) {
+                Reminders.cancel(this, uri, name)
+            } else {
+                Reminders.schedule(this, uri, name, at)
+                meta.setRepeat(name, rule, at) // after schedule, so nothing in there resets it
+                meta.setHandled(name, 0L) // a new reminder is not done yet
+            }
+        }
+        if (at > 0L) handledAt = 0L
         remindAt = at
+        repeat = if (at == 0L) null else rule
+    }
+
+    /** Marks the memory done, or not done again. Done drops a one-time alarm; a repeating one stays booked. */
+    private fun toggleDone() {
+        if (base.isEmpty()) return
+        val name = base
+        val at = if (done) 0L else System.currentTimeMillis()
+        val dropAlarm = at > 0L && remindAt > 0L && repeat == null
+        handledAt = at
+        if (dropAlarm) remindAt = 0L
+        io.execute {
+            meta.setHandled(name, at)
+            if (dropAlarm) Reminders.cancel(this, uri, name)
+        }
     }
 
     /** Decodes at most ~2048 px on the long edge; plenty for a phone screen. */
@@ -415,6 +452,9 @@ private fun ViewerScreen(
     caption: String,
     pinned: Boolean,
     remindAt: Long,
+    repeat: Rule?,
+    done: Boolean,
+    onDone: () -> Unit,
     ocrText: String?,
     ocrBusy: Boolean,
     transcript: String?,
@@ -432,7 +472,7 @@ private fun ViewerScreen(
     onRecordNote: () -> Unit,
     onDeleteNote: () -> Unit,
     onShare: () -> Unit,
-    onRemind: (Long) -> Unit,
+    onRemind: (Long, Rule?) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -525,7 +565,13 @@ private fun ViewerScreen(
                 )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // An alarm only makes sense when a time was found in the screenshot (or one is already set).
-                    if (remindAt > 0L || events.any { !it.allDay }) ReminderChip(remindAt, onRemind)
+                    if (remindAt > 0L || events.any { !it.allDay }) ReminderChip(remindAt, repeat, onRemind)
+                    FilterChip(
+                        selected = done,
+                        onClick = onDone,
+                        leadingIcon = if (done) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
+                        label = { Text(stringResource(if (done) R.string.chip_done else R.string.chip_mark_done)) },
+                    )
                     if (events.isNotEmpty() && !promptShown) {
                         AssistChip(
                             onClick = { promptShown = true },
@@ -678,7 +724,7 @@ private fun ViewerScreen(
                 onRemind = { e, o ->
                     promptShown = false
                     if (caption.isBlank()) onCaption(e.title) // so the alarm says what it is for
-                    onRemind(o.at)
+                    onRemind(o.at, null)
                 },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -906,8 +952,9 @@ private fun ZoomView(image: ImageBitmap, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ReminderChip(remindAt: Long, onRemind: (Long) -> Unit) {
+private fun ReminderChip(remindAt: Long, repeat: Rule?, onRemind: (Long, Rule?) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var rule by remember(repeat, open) { mutableStateOf(repeat) } // starts on the saved rule each time the menu opens
     Row {
         AssistChip(
             onClick = { open = true },
@@ -915,10 +962,11 @@ private fun ReminderChip(remindAt: Long, onRemind: (Long) -> Unit) {
             label = {
                 Text(
                     if (remindAt > 0L) {
-                        "Reminder " + DateUtils.formatDateTime(
-                            androidx.compose.ui.platform.LocalContext.current, remindAt,
+                        val time = "Reminder " + DateUtils.formatDateTime(
+                            LocalContext.current, remindAt,
                             DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_ALL,
                         )
+                        repeat?.let { stringResource(R.string.chip_reminder_repeat, time, stringResource(it.label())) } ?: time
                     } else {
                         "Remind me"
                     },
@@ -931,13 +979,44 @@ private fun ReminderChip(remindAt: Long, onRemind: (Long) -> Unit) {
                 "This evening, 8 PM" to Reminders.nextAt(20),
                 "Tomorrow, 9 AM" to Reminders.nextAt(9, daysAhead = 1),
             ).forEach { (label, at) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRemind(at) })
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRemind(at, rule) })
             }
             if (remindAt > 0L) {
-                DropdownMenuItem(text = { Text("Clear reminder") }, onClick = { open = false; onRemind(0L) })
+                DropdownMenuItem(text = { Text("Clear reminder") }, onClick = { open = false; onRemind(0L, null) })
+            }
+            HorizontalDivider()
+            Text(
+                stringResource(R.string.repeat_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
+            )
+            // With a reminder already set, a new rule saves on its own; otherwise it applies to the time picked above.
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                (listOf(null) + Rule.entries).forEach { r ->
+                    FilterChip(
+                        selected = rule == r,
+                        onClick = {
+                            rule = r
+                            if (remindAt > 0L && r != repeat) { open = false; onRemind(remindAt, r) }
+                        },
+                        label = { Text(stringResource(r.label())) },
+                    )
+                }
             }
         }
     }
+}
+
+private fun Rule?.label() = when (this) {
+    null -> R.string.repeat_never
+    Rule.DAILY -> R.string.repeat_daily
+    Rule.WEEKLY -> R.string.repeat_weekly
+    Rule.MONTHLY -> R.string.repeat_monthly
+    Rule.YEARLY -> R.string.repeat_yearly
 }
 
 @Composable

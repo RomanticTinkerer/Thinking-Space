@@ -130,6 +130,7 @@ object Reminders {
         // Count from the series' first time (or the booked one), never from now, so a late alarm does not shift it
         // and a monthly 31st comes back to the 31st after February. Past [at] too, so an early alarm books the next one.
         if (rule != null) {
+            meta.setHandled(base, 0L) // this repeat is new, so not done yet
             val from = meta.repeatFrom(base)?.takeIf { it > 0L } ?: at
             schedule(context, image, base, Repeat.next(from, rule, ZoneId.systemDefault(), maxOf(now, at)))
         } else {
