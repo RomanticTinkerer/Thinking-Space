@@ -1,6 +1,7 @@
 package com.openthinking.blankassistant.events
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openthinking.blankassistant.R
 import com.openthinking.blankassistant.storage.AppSettings
+import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.ui.OtsTheme
 import org.json.JSONArray
 import org.json.JSONObject
@@ -159,7 +161,10 @@ class AddEventActivity : ComponentActivity() {
                     put(Events.DESCRIPTION, e.notes)
                 }
             }
-            if (contentResolver.insert(Events.CONTENT_URI, values) != null) count++
+            val uri = contentResolver.insert(Events.CONTENT_URI, values) ?: continue
+            count++
+            // Remember it, so moving this memory's reminder later moves the event too.
+            intent.getStringExtra(EXTRA_BASE)?.let { MemoryMeta(this).linkEvent(it, ContentUris.parseId(uri)) }
         }
         return count
     }
@@ -199,10 +204,12 @@ class AddEventActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_EVENTS = "events"
+        private const val EXTRA_BASE = "base"
         private val PERMISSIONS = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
 
-        fun intent(context: Context, events: List<CalendarEvent>): Intent =
-            Intent(context, AddEventActivity::class.java).putExtra(EXTRA_EVENTS, toJson(events))
+        /** [base] is the memory the events came from, or null when there is none. */
+        fun intent(context: Context, events: List<CalendarEvent>, base: String?): Intent =
+            Intent(context, AddEventActivity::class.java).putExtra(EXTRA_EVENTS, toJson(events)).putExtra(EXTRA_BASE, base)
 
         private fun toJson(events: List<CalendarEvent>) = JSONArray(events.map {
             JSONObject()

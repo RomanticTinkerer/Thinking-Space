@@ -343,16 +343,13 @@ class AssistSession(sessionContext: Context) :
         completeWith(Pending.ACTION)
     }
 
-    /** Moves the older memory's reminder to the new time: alarm, meta and the notification it posts all follow. */
+    /** Moves the older memory's reminder to the new time: alarm, meta, the notification it posts and its calendar events all follow. */
     override fun onMoveReminder() {
         val m = move ?: return
         move = null
         val at = m.newAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         uiScope.launch {
-            val moved = withContext(Dispatchers.IO) {
-                CaptureStore.existingImages(context)["${m.candidate.id}.png"]?.first
-                    ?.also { Reminders.schedule(context, it, m.candidate.id, at) } != null
-            }
+            val moved = withContext(Dispatchers.IO) { MoveCandidates.move(context, m, at) }
             if (moved) toast(context.getString(R.string.msg_moved, m.whenText())) else toast(R.string.msg_move_failed)
         }
     }
@@ -525,7 +522,7 @@ class AssistSession(sessionContext: Context) :
 
     private fun openCalendar(events: List<CalendarEvent>) {
         try {
-            startAssistantActivity(AddEventActivity.intent(context, events))
+            startAssistantActivity(AddEventActivity.intent(context, events, savedBaseName))
         } catch (e: Exception) {
             Timber.w(e, "No calendar app")
             toast(R.string.msg_no_calendar)

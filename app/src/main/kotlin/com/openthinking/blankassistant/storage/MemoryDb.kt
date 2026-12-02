@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** The SQLite file behind [MemoryMeta]. One helper per process. */
-class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 3) {
+class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 4) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -18,6 +18,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         )
         db.execSQL("CREATE TABLE todo_done(base TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(base, item))")
         db.execSQL("CREATE TABLE todo_state(base TEXT NOT NULL, item TEXT NOT NULL, state INTEGER NOT NULL, PRIMARY KEY(base, item))")
+        db.execSQL(EVENT_LINK)
         // One-time import of the old prefs. This runs inside the helper's create transaction, so a failure
         // rolls everything back and it simply runs again on the next open. The prefs file is left alone for one
         // release, but only as a frozen copy from upgrade time: later edits live here only.
@@ -33,10 +34,14 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
             db.execSQL("ALTER TABLE memory ADD COLUMN handled_at INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE memory ADD COLUMN repeat TEXT")
         }
+        if (oldVersion < 4) db.execSQL(EVENT_LINK)
     }
 
     companion object {
         private var helper: MemoryDb? = null
+
+        // Calendar events a memory added. Event ids only mean something on this phone, so backups leave them out.
+        private const val EVENT_LINK = "CREATE TABLE event_link(base TEXT NOT NULL, event_id INTEGER NOT NULL, PRIMARY KEY(base, event_id))"
 
         @Synchronized
         fun get(context: Context): SQLiteDatabase =

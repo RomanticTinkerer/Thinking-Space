@@ -585,10 +585,7 @@ private fun ViewerScreen(
                                 moved = true
                                 scope.launch {
                                     val at = m.newAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                                    val ok = withContext(Dispatchers.IO) {
-                                        CaptureStore.existingImages(context)["${m.candidate.id}.png"]?.first
-                                            ?.also { Reminders.schedule(context, it, m.candidate.id, at) } != null
-                                    }
+                                    val ok = withContext(Dispatchers.IO) { MoveCandidates.move(context, m, at) }
                                     if (ok) Toast.makeText(context, context.getString(R.string.msg_moved, m.whenText()), Toast.LENGTH_SHORT).show()
                                     else Toast.makeText(context, R.string.msg_move_failed, Toast.LENGTH_SHORT).show()
                                 }
@@ -720,7 +717,7 @@ private fun ViewerScreen(
                 events,
                 visible = promptShown,
                 onHide = { promptShown = false },
-                onAdd = { promptShown = false; context.startActivity(AddEventActivity.intent(context, events)) },
+                onAdd = { promptShown = false; context.startActivity(AddEventActivity.intent(context, events, base.ifEmpty { null })) },
                 onRemind = { e, o ->
                     promptShown = false
                     if (caption.isBlank()) onCaption(e.title) // so the alarm says what it is for

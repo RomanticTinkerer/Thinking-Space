@@ -100,12 +100,22 @@ class MemoryMeta(context: Context) {
         }
     }
 
+    /** Calendar events this memory added (see AddEventActivity), so moving it can move them too. */
+    fun eventIds(base: String): List<Long> = db.rawQuery("SELECT event_id FROM event_link WHERE base=?", arrayOf(base)).use { c ->
+        buildList { while (c.moveToNext()) add(c.getLong(0)) }
+    }
+
+    fun linkEvent(base: String, id: Long) = db.execSQL("INSERT OR IGNORE INTO event_link(base, event_id) VALUES(?,?)", arrayOf<Any>(base, id))
+
+    fun unlinkEvent(base: String, id: Long) = db.execSQL("DELETE FROM event_link WHERE base=? AND event_id=?", arrayOf<Any>(base, id))
+
     fun forget(base: String) {
         db.beginTransaction()
         try {
             db.execSQL("DELETE FROM memory WHERE base=?", arrayOf(base))
             db.execSQL("DELETE FROM todo_done WHERE base=?", arrayOf(base))
             db.execSQL("DELETE FROM todo_state WHERE base=?", arrayOf(base))
+            db.execSQL("DELETE FROM event_link WHERE base=?", arrayOf(base))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
