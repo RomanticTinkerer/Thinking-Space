@@ -198,7 +198,7 @@ internal class SmartState(private val context: Context, private val scope: Corou
                 pickerFor = base
             }
         } catch (e: Throwable) {
-            message = "Could not load the AI model"
+            message = "Couldn't start this tool"
         } finally {
             busy = false
         }
@@ -227,7 +227,7 @@ internal class SmartState(private val context: Context, private val scope: Corou
             val (m, o) = found.getOrNull() ?: (null to null)
             mask = m
             overlay = o
-            if (m == null) message = if (found.isFailure) "Selection failed" else "Nothing found there, tap the subject"
+            if (m == null) message = if (found.isFailure) "Couldn't pick that out" else "Nothing found there. Tap the subject."
         }
     }
 
@@ -249,7 +249,7 @@ internal class SmartState(private val context: Context, private val scope: Corou
             message = null
             val r = withContext(Dispatchers.Default) { runCatching { blurFaces(context, base) } }
             busy = false
-            val (out, count) = r.getOrNull() ?: run { message = "Face detection failed"; return@launch }
+            val (out, count) = r.getOrNull() ?: run { message = "Couldn't look for faces"; return@launch }
             if (count == 0) message = "No faces found" else { reset(); message = "Blurred $count face${if (count > 1) "s" else ""}"; done(out) }
         }
     }
@@ -328,9 +328,9 @@ internal fun SmartPanel(base: Bitmap, smart: SmartState, onResult: (Bitmap) -> U
         } else {
             Text(
                 smart.message ?: when {
-                    smart.busy && smart.taps.isEmpty() -> "Getting the AI model ready..."
+                    smart.busy && smart.taps.isEmpty() -> "Getting ready…"
                     smart.taps.isEmpty() -> "Tap the subject."
-                    else -> "Tap more spots to refine. Choose Remove to leave an area out."
+                    else -> "Tap more spots to fix the edges. Pick Remove to leave an area out."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.8f),

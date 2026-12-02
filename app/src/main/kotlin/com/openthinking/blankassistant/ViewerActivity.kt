@@ -978,7 +978,7 @@ private fun ViewerScreen(
                                 }
                             }
                             IconButton(onClick = { showText = true; onReadText(false) }) {
-                                Icon(Icons.Rounded.TextFields, contentDescription = "Text in image")
+                                Icon(Icons.Rounded.TextFields, contentDescription = "Show text in image")
                             }
                             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                         }
@@ -1039,7 +1039,7 @@ private fun ViewerScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete screenshot?") },
+            title = { Text("Delete this memory?") },
             text = { Text(if (hasNote) "This also deletes its voice note. You can undo this in the gallery." else "You can undo this in the gallery.") },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") }
@@ -1104,7 +1104,7 @@ private fun TextSheet(
     busy: Boolean,
     onReadAgain: () -> Unit,
     onDismiss: () -> Unit,
-    title: String = "Text in this screenshot",
+    title: String = "Text in this image",
     busyLabel: String = "Reading\u2026",
     failedLabel: String = "Couldn\u2019t read this image.",
     emptyLabel: String = "No text found.",
@@ -1259,7 +1259,7 @@ private fun ZoomView(image: ImageBitmap, onClose: () -> Unit) {
         ) {
             Image(
                 bitmap = image,
-                contentDescription = "Screenshot, zoomable",
+                contentDescription = "Image, pinch to zoom",
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     scaleX = scale
                     scaleY = scale

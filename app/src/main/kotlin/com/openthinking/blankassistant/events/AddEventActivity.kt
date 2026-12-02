@@ -287,7 +287,7 @@ private fun ReviewSheet(
                                 Text(
                                     selectedCalendar?.let {
                                         if (it.accountName.isNotEmpty()) "${it.displayName} (${it.accountName})" else it.displayName
-                                    } ?: "Select calendar",
+                                    } ?: "Pick a calendar",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }

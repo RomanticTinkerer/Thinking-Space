@@ -83,7 +83,7 @@ object CardRenderer {
         }
         val height = 900
         return draw(height, palette) { canvas ->
-            canvas.drawText("VOICE MEMO", PAD.toFloat(), PAD + label.textSize, label)
+            canvas.drawText("VOICE NOTE", PAD.toFloat(), PAD + label.textSize, label)
             // Mic badge: a tonal disc with the mic icon in it.
             val cx = WIDTH / 2f
             val cy = height * 0.42f

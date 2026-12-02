@@ -213,7 +213,7 @@ object Backup {
 
     /** Runs [block] alone. If a backup, restore or vault move is already on, returns [ifBusy] instead. */
     internal fun <T> exclusive(
-        ifBusy: () -> T = { throw IllegalStateException("A backup, restore or vault move is already running") },
+        ifBusy: () -> T = { throw IllegalStateException("A backup, restore or vault move is already running. Try again in a moment.") },
         block: () -> T,
     ): T {
         if (!busy.compareAndSet(false, true)) return ifBusy()
@@ -231,21 +231,21 @@ object Backup {
         onProgress: (String) -> Unit = {},
     ): Result<Int> = runCatching {
         exclusive {
-            onProgress("Reading memories...")
+            onProgress("Reading memories…")
             // Vaulted ones last, each with the folder its files go under.
             val shots = CaptureStore.listShots(context).map { it to false } + CaptureStore.vaultShots(context).map { it to true }
             val resolver = context.contentResolver
             var saved = 0
 
-            val outStream = resolver.openOutputStream(outputUri) ?: throw IOException("Could not open destination file")
+            val outStream = resolver.openOutputStream(outputUri) ?: throw IOException("Couldn't open the file you picked")
             outStream.use { raw -> ZipOutputStream(BufferedOutputStream(BackupCrypto.encrypting(raw, password))).use { zip ->
-                onProgress("Backing up metadata...")
+                onProgress("Saving notes and settings…")
                 zip.putNextEntry(ZipEntry("meta.json"))
                 zip.write(buildMetaJson(context).toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
 
                 shots.forEachIndexed { i, (shot, vaulted) ->
-                    onProgress("Backing up ${i + 1} of ${shots.size}...")
+                    onProgress("Backing up ${i + 1} of ${shots.size}…")
                     // Open first, so an unreadable file is skipped instead of leaving an empty entry.
                     val img = runCatching { resolver.openInputStream(shot.uri) }.getOrNull()
                     if (img == null) {
@@ -294,8 +294,8 @@ object Backup {
         exclusive {
             com.openthinking.blankassistant.work.ProcessJob.paused = true
             try {
-                onProgress("Opening backup...")
-                val inStream = context.contentResolver.openInputStream(inputUri) ?: throw IOException("Could not open backup file")
+                onProgress("Opening the backup…")
+                val inStream = context.contentResolver.openInputStream(inputUri) ?: throw IOException("Couldn't open the backup file")
 
                 var restoredCount = 0
                 var skippedCount = 0
@@ -320,7 +320,7 @@ object Backup {
                             val name = entry.name
                             when {
                                 name == "meta.json" -> {
-                                    onProgress("Reading metadata...")
+                                    onProgress("Reading notes and settings…")
                                     metaJson = zip.readBytes().toString(Charsets.UTF_8)
                                 }
                                 (name.startsWith("images/") || name.startsWith("vault/")) && name.count { it == '/' } == 1 && CaptureStore.baseOf(name) != null -> {
@@ -332,9 +332,9 @@ object Backup {
                                         if (local != null && CaptureStore.sameContent(context, temp, local.first, local.second)) {
                                             skippedCount++
                                             baseRemap[oldBase] = oldBase
-                                            onProgress("Skipping $fileName (already present)...")
+                                            onProgress("Skipping $fileName, already here…")
                                         } else {
-                                            onProgress("Restoring $fileName...")
+                                            onProgress("Restoring $fileName…")
                                             val ext = fileName.substringAfterLast('.')
                                             val saved = if (toVault) {
                                                 CaptureStore.freeBase(context, oldBase).takeIf { CaptureStore.saveVaultFile(context, temp, "$it.$ext") }
@@ -361,7 +361,7 @@ object Backup {
                                             if (!CaptureStore.saveVaultFile(context, temp, "${target}_Note.m4a")) Timber.w("Could not restore note for $target")
                                         }
                                     } else if (target != null && target !in notesBefore) {
-                                        onProgress("Restoring voice note for $target...")
+                                        onProgress("Restoring the voice note for $target…")
                                         withTemp(context, zip) { temp ->
                                             if (CaptureStore.saveVoiceNote(context, temp, target) == null) {
                                                 Timber.w("Could not restore note for $target")
@@ -378,7 +378,7 @@ object Backup {
                                             if (!CaptureStore.saveVaultFile(context, temp, "$target.pdf")) Timber.w("Could not restore PDF for $target")
                                         }
                                     } else if (target != null && target !in pdfsBefore) {
-                                        onProgress("Restoring PDF for $target...")
+                                        onProgress("Restoring the PDF for $target…")
                                         withTemp(context, zip) { temp ->
                                             if (CaptureStore.savePdfFile(context, temp, target) == null) {
                                                 Timber.w("Could not restore PDF for $target")
@@ -396,11 +396,11 @@ object Backup {
                 }
 
                 metaJson?.let {
-                    onProgress("Applying metadata...")
+                    onProgress("Restoring notes and settings…")
                     restoreMeta(context, it, baseRemap, vaultTargets)
                 }
 
-                onProgress("Rearming reminders...")
+                onProgress("Setting reminders again…")
                 runCatching { com.openthinking.blankassistant.reminder.Reminders.rearm(context) }
                     .onFailure { Timber.e(it, "Could not rearm reminders") }
 

@@ -163,7 +163,7 @@ private fun MemoScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(if (forNote) "Voice note" else "Voice memo", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        Text("Voice note", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
         Spacer(Modifier.height(12.dp))
         Text(
             String.format(Locale.US, "%d:%02d", duration / 60_000, duration / 1000 % 60),
@@ -193,7 +193,7 @@ private fun MemoScreen(
                 Button(onClick = onSave) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (forNote) "Save note" else "Save memo")
+                    Text("Save")
                 }
             }
         }

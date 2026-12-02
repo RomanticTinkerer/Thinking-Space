@@ -446,21 +446,21 @@ object CaptureStore {
         fun fail(why: String): String = why.also { created.forEach(File::delete) }
         lateinit var target: File // ends on the image, the last source
         for (uri in sources) {
-            val (name, size) = nameAndSize(context, uri) ?: return fail("Could not read a file of $base")
+            val (name, size) = nameAndSize(context, uri) ?: return fail("Couldn't read one of this memory's files")
             target = File(dir, name)
             val had = target.exists()
             // Same bytes: copied by an earlier try that was cut short. Different: a stale leftover, so the new copy replaces it.
             if (had && sameContent(context, target, uri, size)) continue
             val copy = writeVault(context, name, size, replace = true) { out ->
                 context.contentResolver.openInputStream(uri)?.use { it.copyTo(out) } ?: throw IOException("Can't open $uri")
-            } ?: return fail("Could not copy $name")
+            } ?: return fail("Couldn't copy $name into the vault")
             if (!had) created += copy // a replaced leftover keeps the new, checked copy
         }
         MemoryMeta(context).setVault(base, true)
         rebook(context, base, image, vaultShotUri(context, target))
         // Every copy is checked, so the public files can go. One that won't delete just stays public (healVault retries).
         val stuck = sources.count { runCatching { context.contentResolver.delete(it, null, null) }.getOrDefault(0) == 0 }
-        return if (stuck == 0) null else "Moved to the vault, but $stuck public file(s) could not be removed"
+        return if (stuck == 0) null else "Moved to the vault, but $stuck file(s) are still in your gallery. The app will try again later."
     }
 
     /** Alarms carry the image Uri, so after a move the reminder is booked again on the new one, repeat rule kept. */
@@ -500,11 +500,11 @@ object CaptureStore {
             }
             var copied = -1L
             val uri = insert(context, collection, values) { out -> copied = f.inputStream().use { it.copyTo(out) } }
-                ?: return@exclusive fail("Could not copy ${f.name} back")
+                ?: return@exclusive fail("Couldn't move ${f.name} out of the vault")
             inserted += uri
             // MediaStore renames instead of overwriting, so a different name means ours was taken.
-            if (displayName(context, uri) != f.name) return@exclusive fail("${f.name} already exists outside the vault")
-            if (copied != f.length()) return@exclusive fail("Could not copy ${f.name} back")
+            if (displayName(context, uri) != f.name) return@exclusive fail("A file named ${f.name} is already on your phone, so nothing was moved")
+            if (copied != f.length()) return@exclusive fail("Couldn't move ${f.name} out of the vault")
         }
         MemoryMeta(context).setVault(base, false)
         val old = vaultShotUri(context, files[0])

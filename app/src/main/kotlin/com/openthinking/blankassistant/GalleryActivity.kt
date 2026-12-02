@@ -390,7 +390,7 @@ class GalleryActivity : ComponentActivity() {
             val msg = if (result.isSuccess) {
                 if (items.size == 1) "Exported 1 memory" else "Exported ${items.size} memories"
             } else {
-                "Export failed"
+                "Couldn't export"
             }
             runOnUiThread {
                 Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
@@ -752,7 +752,7 @@ private fun GalleryScreen(
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (section == Section.Memories) {
                         SmallFloatingActionButton(onClick = onMemo) {
-                            Icon(Icons.Rounded.Mic, contentDescription = "Record a voice memo")
+                            Icon(Icons.Rounded.Mic, contentDescription = "Record a voice note")
                         }
                     }
                     ExtendedFloatingActionButton(onClick = { onNoteOpen(true) }) {
@@ -910,7 +910,7 @@ private fun GalleryScreen(
                             value = query,
                             onValueChange = { query = it },
                             modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused },
-                            placeholder = { Text("Search notes, text and voice notes") },
+                            placeholder = { Text("Search notes, text in images and voice notes") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (query.isNotEmpty()) {
@@ -1362,7 +1362,7 @@ private fun Hero(total: Int, pinned: Int, voice: Int) {
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatPill(Icons.Rounded.Star, "$pinned pinned")
-                StatPill(Icons.Rounded.Mic, "$voice with voice")
+                StatPill(Icons.Rounded.Mic, "$voice with a voice note")
             }
         }
     }
@@ -1408,11 +1408,11 @@ private fun DefaultBanner(onSetDefault: () -> Unit) {
                 color = scheme.onTertiaryContainer,
             )
             Text(
-                "Then holding the power button captures the screen into Thinking Space.",
+                "Then hold the power button on any screen to save it here.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onTertiaryContainer,
             )
-            Button(onClick = onSetDefault, shapes = ButtonDefaults.shapes()) { Text("Set as default") }
+            Button(onClick = onSetDefault, shapes = ButtonDefaults.shapes()) { Text("Set as default assistant") }
         }
     }
 }
@@ -1482,7 +1482,7 @@ private fun ShotCard(
                 thumb?.let {
                     Image(
                         bitmap = it,
-                        contentDescription = if (shot.noteUri != null) "Screenshot with a voice note" else "Screenshot",
+                        contentDescription = if (shot.noteUri != null) "Open memory, has a voice note" else "Open memory",
                         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = thumbAlpha },
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,

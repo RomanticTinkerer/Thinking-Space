@@ -14,9 +14,11 @@ Make it your default assistant, then hold the power button (or whatever gesture 
 
 When you finish editing, you land back on the capture screen with the edited screenshot, so you can still add a voice note or a text note before you leave.
 
-Besides the assistant, you can share text, links, images or audio to Thinking Space from any app, write a note with the New note button on the home screen, or record a voice memo (mic button, launcher long-press shortcut, or the Voice memo Quick Settings tile). These land in the same album as small cards.
+Besides the assistant, you can share text, links, images, PDFs or audio to Thinking Space from any app, write a note with the New note button, or record a voice note (mic button, launcher long-press shortcut, the Voice note Quick Settings tile or the home screen widget). Each one becomes a memory in the same gallery.
 
-Everything lands in the shared `Pictures/OpenThinking Space Screenshots` album (the folder keeps its old name so earlier screenshots stay visible), named `Screenshot1`, `Screenshot2` and so on. Voice notes go to `Recordings/OTSVoiceNotes` as `Screenshot1_Note`, so any other gallery or recorder app can see them too.
+After you save, the app reads the text in the image and writes out voice notes, all on the phone. From that text it picks out to-dos, things other people owe you, dates and times, so most of the sorting happens without you doing anything.
+
+Everything lands in the shared `Pictures/OpenThinking Space Screenshots` album (the folder keeps its old name so earlier screenshots stay visible), named `Screenshot1`, `Screenshot2` and so on. Voice notes go to `Recordings/OTSVoiceNotes` as `Screenshot1_Note` and PDFs to `Documents/OTSPapers`, so any other app can see them too. Memories you move to the vault are the exception: they leave the shared folders and live only inside the app.
 
 ## What carries over from Essential Space
 
@@ -24,20 +26,25 @@ Everything lands in the shared `Pictures/OpenThinking Space Screenshots` album (
 | --- | --- |
 | Essential Key capture | Default-assistant gesture (power button hold) |
 | Screenshot with a voice note | Yes, pinned to the screenshot |
-| Notes on a memory | Text note on every screenshot, searchable |
-| Text in screenshots | Offline OCR (PaddleOCR on ONNX, English). Search finds words inside screenshots, and "Text in image" lets you copy them |
-| Collections | Pinned and Voice notes filters |
-| Add to calendar | Finds dates, times and places in the text and opens your calendar app with the event filled in. A schedule gives one event per time. Plain rules, no model |
-| Reminders | "Remind me" on any screenshot. It rings like an alarm, survives a reboot, and the notification has Done and Snooze 1 hour. Deadlines default to a day before, renewals to 30 days before |
-| Cloud backup and sync | Encrypted backup to a file you pick (password protected, AES-256), and restore that merges without overwriting newer notes |
+| Notes on a memory | Text note on every memory, searchable |
+| Text in screenshots | Read on the phone (PaddleOCR, English). Search finds words inside screenshots, and "Text in image" lets you copy them |
+| Collections | Tabs for pinned memories, voice notes, PDFs, each person you tag and (optionally) each app. Add your own tags to any memory |
+| Add to calendar | Finds dates, times and places in the text and adds them to your calendar. A schedule gives one event per time. Times written in another time zone (like "3 PM EST") are shown in yours too |
+| Reminders | "Remind me" on any memory. It rings like an alarm, survives a reboot, and the notification has Done and Snooze 1 hour. Reminders can repeat daily, weekly, monthly or yearly, and quiet hours hold back the times the app picks itself. Deadlines default to a day before, renewals to 30 days before |
+| Plans that change | When a new screenshot says a time moved ("pickup moved to 4:30"), it offers to move the old reminder, and the calendar event with it |
+| Daily overview | A Today strip at the top of the gallery, an optional morning summary notification, and a Today widget for the home screen |
+| Cloud backup and sync | Encrypted backup to a file you pick (password protected, AES-256) that includes voice notes, PDFs and the vault. Restore adds what's missing and skips what's already there |
 | Locations, links, contacts in a capture | Smart chips: tap a link, email, phone number, UPI ID, address, tracking number or one-time code found in the text to open, call, pay, map or copy it |
-| Tasks and action points | To-dos from checklists, "buy…", "remember to…" and lists under a "To do" heading in screenshots, notes and voice notes. Tick them in the viewer or in the To-dos dock |
-| Voice transcription | On-device Whisper (base.en). Voice notes are written out as text, searchable, with Copy in the viewer |
-| Share to Essential Space | "Share to Thinking Space" saves text, links, images and audio (chat voice messages too) |
-| Quick note, voice memo | "New note" and mic buttons on the home screen, plus launcher shortcuts and a Quick Settings tile (Voice memo) |
-| Share, multi-select | Share, long-press to pin or delete several |
+| Tasks and action points | To-dos from checklists, "buy…", "remember to…" and lists under a "To do" heading in screenshots, notes and voice notes. Lines that only look like to-dos come up as suggestions you can add or hide. Payment requests become "Pay Sam ₹500" to-dos, and promises other people made ("Sam will send the form") go under Waiting on |
+| Voice transcription | Whisper, on the phone, English only. Voice notes are written out as text, searchable, with Copy in the viewer |
+| Share to Essential Space | "Share to Thinking Space" saves text, links, images, PDFs and audio (chat voice messages too). Text inside PDFs is searchable |
+| Quick note, voice note | "New note" and mic buttons in the gallery, launcher shortcuts, a Quick Settings tile and the home screen widget |
+| Search | Full-text search over notes, text in images, voice notes and PDFs, with a "Has to-dos" filter |
+| Privacy | A vault that opens with your fingerprint or screen lock PIN. "Share with details blurred" hides phone numbers, emails, card numbers and codes in a copy before it leaves the app |
+| Share, multi-select | Share, long-press to pin, delete or export several. Export saves them as Markdown (a zip with the images and voice notes) or as one PDF |
+| Look | Material 3 Expressive, with colours taken from your wallpaper and an optional pure black dark mode |
 
-Not here yet: AI summaries, transcription in languages other than English, OCR in languages other than English, and widgets. The models ones need to run on the phone or not at all.
+Not here yet: AI summaries, and reading text or voice notes in languages other than English. The models those need would have to run on the phone or not at all.
 
 ## Build
 

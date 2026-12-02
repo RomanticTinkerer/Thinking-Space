@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
 
     private fun runBackup(uri: Uri, password: CharArray) {
         isBackingUp = true
-        backupSubtitle = "Starting backup..."
+        backupSubtitle = "Starting the backup…"
         lifecycleScope.launch(Dispatchers.IO) {
             val result = Backup.backup(applicationContext, uri, password) { progress ->
                 runOnUiThread { backupSubtitle = progress }
@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity() {
                         backupSubtitle = "Done. $count memories saved."
                     },
                     onFailure = { error ->
-                        backupSubtitle = "Failed: ${error.message ?: "Unknown error"}"
+                        backupSubtitle = "Couldn't back up: ${error.message ?: "something went wrong"}"
                     },
                 )
             }
@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
 
     private fun runRestore(uri: Uri, password: CharArray) {
         isRestoring = true
-        restoreSubtitle = "Starting restore..."
+        restoreSubtitle = "Starting the restore…"
         lifecycleScope.launch(Dispatchers.IO) {
             val result = Backup.restore(applicationContext, uri, password) { progress ->
                 runOnUiThread { restoreSubtitle = progress }
@@ -298,10 +298,10 @@ class MainActivity : ComponentActivity() {
                 result.fold(
                     onSuccess = { report ->
                         refresh()
-                        restoreSubtitle = "Done. Restored ${report.restored} memories (${report.skipped} already present)."
+                        restoreSubtitle = "Done. Restored ${report.restored} memories. ${report.skipped} were already here."
                     },
                     onFailure = { error ->
-                        restoreSubtitle = error.message ?: "Restore failed"
+                        restoreSubtitle = error.message ?: "Couldn't restore"
                     },
                 )
             }
@@ -433,28 +433,28 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Notifications, "Notifications",
-                            if (hasNotification) "Allowed for reminder alerts." else "Needed for reminders. Tap to allow.",
+                            if (hasNotification) "Allowed for reminders." else "Needed for reminders. Tap to allow.",
                             onClick = if (hasNotification) null else onNotification,
                         )
                     },
                     {
                         SettingRow(
-                            Icons.Rounded.Alarm, "Exact alarms",
-                            if (canExactAlarms) "Allowed for exact reminder times." else "Needed for exact reminders. Tap to allow in settings.",
+                            Icons.Rounded.Alarm, "Alarms and reminders",
+                            if (canExactAlarms) "Allowed, so reminders ring on time." else "Needed so reminders ring on time. Tap to allow.",
                             onClick = if (canExactAlarms) null else onExactAlarms,
                         )
                     },
                     {
                         SettingRow(
                             Icons.Rounded.Info, "Use screenshot",
-                            if (assistScreenshot) "On. The assistant can capture your screen." else "Off. Switch on \u201cUse screenshot\u201d in Digital assistant settings so the assistant can capture your screen.",
+                            if (assistScreenshot) "On. The assistant can capture your screen." else "Off. Turn on \u201cUse screenshot\u201d in your phone\u2019s digital assistant settings so the assistant can capture your screen.",
                             onClick = if (assistScreenshot) null else onAssistScreenshot,
                         )
                     },
                     {
                         SettingRow(
                             Icons.Rounded.PlayArrow, "Try a capture",
-                            if (isDefault) "Test screen capture without holding the power button." else "Set Thinking Space as default assistant first.",
+                            if (isDefault) "Take a test capture without holding the power button." else "Set Thinking Space as the default assistant first.",
                             onClick = if (isDefault) onTryCapture else null,
                         )
                     },
@@ -487,7 +487,7 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Bedtime, "Quiet hours",
-                            "Snooze and the alarm Remind me picks for an event wait until quiet hours end. Times you pick yourself stay as they are.",
+                            "Snoozed reminders, and the ones Remind me sets for an event, wait until quiet hours end. Times you pick yourself don't move.",
                             onClick = { quiet = !quiet; prefs.edit().putBoolean(AppSettings.QUIET, quiet).apply() },
                             trailing = { Switch(checked = quiet, onCheckedChange = null) },
                         )
@@ -509,7 +509,7 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.DarkMode, "Pure black",
-                            "Uses true black in dark mode. Saves battery on OLED screens.",
+                            "Uses true black in dark mode. This can save battery on some screens.",
                             onClick = { pureBlack = !pureBlack; prefs.edit().putBoolean(DesignConfig.KEY_PURE_BLACK, pureBlack).apply() },
                             trailing = { Switch(checked = pureBlack, onCheckedChange = null) },
                         )
@@ -577,8 +577,8 @@ private fun SettingsScreen(
                     "Calendar",
                     {
                         SettingRow(
-                            Icons.Rounded.EventNote, "Calendar text",
-                            "Copy the screenshot's text into calendar events",
+                            Icons.Rounded.EventNote, "Calendar notes",
+                            "Adds the screenshot's text to the event's notes.",
                             onClick = {
                                 calendarNotes = !calendarNotes
                                 AppSettings.setCalendarNotes(context, calendarNotes)
@@ -588,7 +588,7 @@ private fun SettingsScreen(
                     },
                     {
                         SettingRow(
-                            Icons.Rounded.Event, "Calendar",
+                            Icons.Rounded.Event, "Calendar for new events",
                             calendarSummary,
                             onClick = if (rememberedCalendarId != -1L) {
                                 {
@@ -606,7 +606,7 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Mic, "Write voice notes out as text",
-                            "On your phone only (Whisper, English). Makes voice notes searchable.",
+                            "Runs on your phone, English only. Makes voice notes searchable.",
                             onClick = { transcribe = !transcribe; prefs.edit().putBoolean(Transcriber.PREF_KEY, transcribe).apply() },
                             trailing = { Switch(checked = transcribe, onCheckedChange = null) },
                         )
@@ -624,7 +624,7 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Backup, "Back up everything",
-                            backupSubtitle.ifEmpty { "Last backup: $lastBackupText. Saves all screenshots, voice notes and metadata." },
+                            backupSubtitle.ifEmpty { "Last backup: $lastBackupText. Saves every memory (vault too), voice note, PDF, note and setting." },
                             onClick = if (isBackingUp || isRestoring) null else onStartBackup,
                             trailing = if (isBackingUp) {
                                 { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
@@ -634,7 +634,7 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Restore, "Restore from a backup",
-                            restoreSubtitle.ifEmpty { "Restore memories from an encrypted backup file." },
+                            restoreSubtitle.ifEmpty { "Brings memories back from a backup file. Ones already here are skipped." },
                             onClick = if (isBackingUp || isRestoring) null else onStartRestore,
                             trailing = if (isRestoring) {
                                 { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
@@ -718,8 +718,8 @@ private fun PasswordDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    if (isBackup) "Choose a password to encrypt your backup. You will need it to restore."
-                    else "Enter the password used to encrypt this backup.",
+                    if (isBackup) "Pick a password to lock this backup. You'll need it to restore."
+                    else "Enter the password you set for this backup.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(
@@ -737,7 +737,7 @@ private fun PasswordDialog(
                         label = { Text("Confirm password") },
                         singleLine = true,
                         isError = mismatch,
-                        supportingText = if (mismatch) { { Text("Passwords do not match") } } else null,
+                        supportingText = if (mismatch) { { Text("Passwords don't match") } } else null,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                     )
