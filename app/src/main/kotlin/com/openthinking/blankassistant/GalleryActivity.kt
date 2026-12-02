@@ -82,6 +82,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
@@ -127,6 +128,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -568,6 +570,18 @@ private fun GalleryScreen(
     // Long-press a card to start selecting; while anything is selected, taps toggle cards.
     var selected by remember { mutableStateOf(emptySet<Uri>()) }
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    var todosOnly by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // Full-text hits find words in any order and ignore accents. Waits a beat so typing never queues a query per key.
+    val ftsHits by produceState(emptySet<String>(), query, shots) {
+        if (query.isBlank()) {
+            value = emptySet()
+            return@produceState
+        }
+        delay(150)
+        value = withContext(Dispatchers.IO) { MemoryMeta(context).search(query) }
+    }
     var tabKey by rememberSaveable { mutableStateOf("all") }
     var layoutMenu by remember { mutableStateOf(false) }
     var exportMenu by remember { mutableStateOf(false) }
@@ -623,7 +637,8 @@ private fun GalleryScreen(
     val visible = shots.orEmpty().filter {
         (tab.key == "all" || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
             (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}") &&
-            (query.isBlank() ||
+            (!todosOnly || it.todos.isNotEmpty()) &&
+            (query.isBlank() || it.baseName in ftsHits ||
                 it.caption.contains(query.trim(), ignoreCase = true) ||
                 it.ocrText.contains(query.trim(), ignoreCase = true) ||
                 it.transcript.contains(query.trim(), ignoreCase = true))
@@ -794,7 +809,7 @@ private fun GalleryScreen(
                         TextField(
                             value = query,
                             onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused },
                             placeholder = { Text("Search notes, text and voice notes") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = {
@@ -813,6 +828,20 @@ private fun GalleryScreen(
                                 unfocusedIndicatorColor = Color.Transparent,
                             ),
                         )
+                        AnimatedVisibility(
+                            searchFocused || query.isNotEmpty() || todosOnly,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = todosOnly,
+                                    onClick = { todosOnly = !todosOnly },
+                                    label = { Text("Has to-dos") },
+                                    leadingIcon = { Icon(Icons.Rounded.Checklist, contentDescription = null, Modifier.size(18.dp)) },
+                                )
+                            }
+                        }
                         if (untranscribed > 0) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 4.dp),
