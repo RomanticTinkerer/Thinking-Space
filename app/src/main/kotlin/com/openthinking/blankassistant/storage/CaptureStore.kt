@@ -20,13 +20,19 @@ import java.io.IOException
  * Layout:
  * - screenshots: `Pictures/OpenThinking Space Screenshots/Screenshot<N>.png`  (its own album)
  * - voice notes: `Recordings/OTSVoiceNotes/Screenshot<N>_Note.m4a`            (`Music/` before Android 12)
+ * - shared PDFs: `Documents/OTSPapers/Screenshot<N>.pdf`                     (the screenshot is page 1)
  *
- * A note belongs to the screenshot with the same `Screenshot<N>` base name; that is the pairing.
+ * A note or PDF belongs to the screenshot with the same `Screenshot<N>` base name; that is the pairing.
  */
 object CaptureStore {
 
     const val ALBUM = "OpenThinking Space Screenshots"
     const val NOTES_DIR = "OTSVoiceNotes"
+    const val PAPERS_DIR = "OTSPapers"
+
+    /** How many PDF pages OCR reads. Page 1 is also the memory's picture. */
+    const val PDF_OCR_PAGES = 20
+    private const val PDF_WIDTH_PX = 1440
     private const val NOTE_SUFFIX = "_Note"
     private const val MAX_NAME_TRIES = 500
     private const val MAX_SHARED_PX = 4096
@@ -35,12 +41,15 @@ object CaptureStore {
 
     // MediaStore renames on a name clash ("Screenshot1_Note (1).m4a"); still the same note.
     private val NOTE_NAME = Regex("""^(.+)$NOTE_SUFFIX(?: \(\d+\))?\.m4a$""")
+    private val PAPER_NAME = Regex("""^(.+?)(?: \(\d+\))?\.pdf$""")
 
     /** A saved screenshot and, if there is one, its pinned voice note. */
     data class Shot(
         val uri: Uri,
         val baseName: String,
         val noteUri: Uri?,
+        /** The shared PDF this memory came from, if any. */
+        val pdfUri: Uri? = null,
         val caption: String = "",
         val pinned: Boolean = false,
         /** Text read from the image by OCR. Empty until the screenshot has been scanned. */
@@ -70,6 +79,11 @@ object CaptureStore {
 
     private val audioCollection: Uri
         get() = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+    private val filesCollection: Uri
+        get() = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+    private val papersPath get() = "${Environment.DIRECTORY_DOCUMENTS}/$PAPERS_DIR"
 
     private val albumPath get() = "${Environment.DIRECTORY_PICTURES}/$ALBUM"
 
@@ -180,6 +194,61 @@ object CaptureStore {
         return saveScreenshot(context, bitmap)?.first.also { bitmap.recycle() }
     }
 
+    /**
+     * Saves a shared PDF as one memory, whatever its page count: page 1 becomes the picture and the PDF
+     * itself goes to `Documents/OTSPapers/<base>.pdf`. Null if it can't be read (broken or password-protected).
+     */
+    fun savePdf(context: Context, source: Uri): Uri? {
+        var saved: Pair<Uri, String>? = null
+        renderPdf(context, source, 1) { saved = saveScreenshot(context, it) }
+        val (uri, base) = saved ?: return null
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$base.pdf")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, papersPath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val pdf = insert(context, filesCollection, values) { out ->
+            context.contentResolver.openInputStream(source)?.use { it.copyTo(out) } ?: throw IOException("Can't reopen $source")
+        }
+        if (pdf == null) {
+            context.contentResolver.delete(uri, null, null)
+            MemoryMeta(context).forget(base)
+        } else {
+            MemoryMeta(context).setOcr(base, null) // the job may have read only page 1 before the PDF landed
+        }
+        return pdf?.let { uri }
+    }
+
+    /**
+     * Renders up to [pages] pages of the PDF at [pdf], [PDF_WIDTH_PX] wide on white, handing each to [each]
+     * and recycling it afterwards. False if the PDF can't be opened (broken or password-protected).
+     */
+    fun renderPdf(context: Context, pdf: Uri, pages: Int, each: (Bitmap) -> Unit): Boolean = try {
+        context.contentResolver.openFileDescriptor(pdf, "r")?.use { fd ->
+            android.graphics.pdf.PdfRenderer(fd).use { renderer ->
+                for (i in 0 until minOf(pages, renderer.pageCount)) {
+                    renderer.openPage(i).use { page ->
+                        // Very tall pages are capped so one page can't eat all the memory.
+                        val scale = minOf(PDF_WIDTH_PX.toFloat() / page.width, MAX_SHARED_PX.toFloat() / page.height)
+                        val bitmap = Bitmap.createBitmap(
+                            (page.width * scale).toInt().coerceAtLeast(1),
+                            (page.height * scale).toInt().coerceAtLeast(1),
+                            Bitmap.Config.ARGB_8888,
+                        )
+                        bitmap.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) // null = fit the bitmap
+                        try { each(bitmap) } finally { bitmap.recycle() }
+                    }
+                }
+            }
+            true
+        } ?: false
+    } catch (e: Exception) { // SecurityException for a password, IOException for a broken file, and so on
+        Timber.w(e, "Could not render PDF $pdf")
+        false
+    }
+
     /** Copies [source] (an .m4a) in as `<baseName>_Note.m4a`. Returns its Uri, or null on failure. */
     fun saveVoiceNote(context: Context, source: File, baseName: String): Uri? {
         val values = ContentValues().apply {
@@ -217,6 +286,7 @@ object CaptureStore {
     /** Newest first. */
     fun listShots(context: Context): List<Shot> {
         val notes = notesByBaseName(context)
+        val pdfs = pdfsByBaseName(context)
         val shots = mutableListOf<Shot>()
         context.contentResolver.query(
             imagesCollection,
@@ -228,7 +298,7 @@ object CaptureStore {
             while (c.moveToNext()) {
                 val name = c.getString(1) ?: continue
                 val base = name.removeSuffix(".png")
-                shots += Shot(ContentUris.withAppendedId(imagesCollection, c.getLong(0)), base, notes[base])
+                shots += Shot(ContentUris.withAppendedId(imagesCollection, c.getLong(0)), base, notes[base], pdfs[base])
             }
         }
         return shots
@@ -240,6 +310,9 @@ object CaptureStore {
         return notesByBaseName(context)[name.removeSuffix(".png")]
     }
 
+    /** The PDF the memory [baseName] was made from, if any. */
+    fun findPdf(context: Context, baseName: String): Uri? = pdfsByBaseName(context)[baseName]
+
     fun displayName(context: Context, uri: Uri): String? = context.contentResolver.query(
         uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null,
     )?.use { if (it.moveToFirst()) it.getString(0) else null }
@@ -249,24 +322,30 @@ object CaptureStore {
         context.contentResolver.delete(noteUri, null, null)
     }
 
-    /** Deletes the screenshot and its note. */
+    /** Deletes the screenshot, its note and its PDF. */
     fun delete(context: Context, imageUri: Uri) {
         findNote(context, imageUri)?.let { context.contentResolver.delete(it, null, null) }
+        displayName(context, imageUri)?.let { findPdf(context, it.removeSuffix(".png")) }?.let { context.contentResolver.delete(it, null, null) }
         context.contentResolver.delete(imageUri, null, null)
     }
 
-    private fun notesByBaseName(context: Context): Map<String, Uri> {
+    private fun notesByBaseName(context: Context) = pairedByBaseName(context, audioCollection, NOTES_DIR, NOTE_NAME)
+
+    private fun pdfsByBaseName(context: Context) = pairedByBaseName(context, filesCollection, PAPERS_DIR, PAPER_NAME)
+
+    /** Files in [dir] whose name, matched by [name], points back at a screenshot base name. */
+    private fun pairedByBaseName(context: Context, collection: Uri, dir: String, name: Regex): Map<String, Uri> {
         val map = HashMap<String, Uri>()
         context.contentResolver.query(
-            audioCollection,
+            collection,
             arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
             "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-            arrayOf("%/$NOTES_DIR%"),
+            arrayOf("%/$dir%"),
             "${MediaStore.MediaColumns.DATE_ADDED} ASC, ${MediaStore.MediaColumns._ID} ASC", // newest wins
         )?.use { c ->
             while (c.moveToNext()) {
-                val base = NOTE_NAME.find(c.getString(1) ?: continue)?.groupValues?.get(1) ?: continue
-                map[base] = ContentUris.withAppendedId(audioCollection, c.getLong(0))
+                val base = name.find(c.getString(1) ?: continue)?.groupValues?.get(1) ?: continue
+                map[base] = ContentUris.withAppendedId(collection, c.getLong(0))
             }
         }
         return map

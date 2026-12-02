@@ -1,8 +1,10 @@
 package com.openthinking.blankassistant.work
 
 import android.content.Context
+import android.net.Uri
 import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.ocr.TextReader
+import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
 import java.util.concurrent.Semaphore
@@ -31,13 +33,20 @@ object Processor {
         val meta = MemoryMeta(context)
         return drain(ocrLane, wait, list, stop, step, { meta.ocr(it.baseName) }, { TextReader(context).takeIf { it.loaded } }) { reader, shot ->
             // A screenshot we could not decode stays unscanned and is retried next time.
-            TextReader.decode(context, shot.uri)?.let { bitmap ->
-                reader.read(bitmap).also {
-                    bitmap.recycle()
-                    meta.setOcr(shot.baseName, it)
-                }
-            }
+            read(context, reader, shot.uri, shot.pdfUri)?.also { meta.setOcr(shot.baseName, it) }
         }
+    }
+
+    /**
+     * The text of one memory: up to [CaptureStore.PDF_OCR_PAGES] pages of its PDF, joined by blank lines, or
+     * just the image when there is no PDF (or it won't open). Null if nothing could be decoded.
+     */
+    fun read(context: Context, reader: TextReader, image: Uri, pdf: Uri?): String? {
+        val pages = mutableListOf<String>()
+        if (pdf != null && CaptureStore.renderPdf(context, pdf, CaptureStore.PDF_OCR_PAGES) { pages += reader.read(it) }) {
+            return pages.filter { it.isNotBlank() }.joinToString("\n\n")
+        }
+        return TextReader.decode(context, image)?.let { bitmap -> reader.read(bitmap).also { bitmap.recycle() } }
     }
 
     /** Shots without a voice note are skipped. The Whisper model is loaded only once there is a note to do. */

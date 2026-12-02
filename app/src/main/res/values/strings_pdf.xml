@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chip_open_pdf">Open PDF</string>
+    <string name="msg_no_pdf_app">No app here can open PDFs</string>
+</resources>

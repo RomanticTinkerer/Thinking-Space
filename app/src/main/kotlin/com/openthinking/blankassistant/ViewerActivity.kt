@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -147,6 +148,7 @@ import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.events.CalendarEvent
 import com.openthinking.blankassistant.events.EventParser
 import com.openthinking.blankassistant.ocr.TextReader
+import com.openthinking.blankassistant.work.Processor
 import com.openthinking.blankassistant.reminder.Reminders
 import com.openthinking.blankassistant.reminder.Rule
 import androidx.compose.material.icons.rounded.Check
@@ -175,6 +177,7 @@ class ViewerActivity : ComponentActivity() {
     private var base by mutableStateOf("")
     private var image by mutableStateOf<ImageBitmap?>(null)
     private var note by mutableStateOf<Uri?>(null)
+    private var pdf by mutableStateOf<Uri?>(null)
     private var caption by mutableStateOf("")
     private var pinned by mutableStateOf(false)
     private var remindAt by mutableLongStateOf(0L)
@@ -204,6 +207,7 @@ class ViewerActivity : ComponentActivity() {
                     base = base,
                     image = image,
                     hasNote = note != null,
+                    onOpenPdf = pdf?.let { { openPdf(it) } },
                     player = player,
                     caption = caption,
                     pinned = pinned,
@@ -283,6 +287,7 @@ class ViewerActivity : ComponentActivity() {
             val bitmap = decode()
             val found = CaptureStore.findNote(this, uri)
             val name = CaptureStore.displayName(this, uri)?.removeSuffix(".png").orEmpty()
+            val paper = name.takeIf { it.isNotEmpty() }?.let { CaptureStore.findPdf(this, it) }
             val handled = meta.handledAt(name)
             val rule = meta.repeat(name)
             runOnUiThread {
@@ -290,6 +295,7 @@ class ViewerActivity : ComponentActivity() {
                 base = name
                 image = bitmap?.asImageBitmap()
                 note = found
+                pdf = paper
                 caption = meta.caption(name)
                 pinned = meta.pinned(name)
                 remindAt = meta.reminderAt(name).takeIf { it > System.currentTimeMillis() } ?: 0L
@@ -318,6 +324,14 @@ class ViewerActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun openPdf(pdf: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(pdf, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.msg_no_pdf_app, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun share() {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
@@ -337,10 +351,9 @@ class ViewerActivity : ComponentActivity() {
         if (ocrBusy || base.isEmpty() || (!force && ocrText != null)) return
         ocrBusy = true
         val name = base
+        val paper = pdf
         ocrIo.execute {
-            val text = TextReader.decode(this, uri)?.let { bitmap ->
-                TextReader(this).use { it.read(bitmap) }.also { bitmap.recycle() }
-            }
+            val text = TextReader(this).use { Processor.read(this, it, uri, paper) }
             if (text != null) meta.setOcr(name, text)
             runOnUiThread {
                 ocrBusy = false
@@ -448,6 +461,7 @@ private fun ViewerScreen(
     base: String,
     image: ImageBitmap?,
     hasNote: Boolean,
+    onOpenPdf: (() -> Unit)?,
     player: NotePlayer,
     caption: String,
     pinned: Boolean,
@@ -566,6 +580,13 @@ private fun ViewerScreen(
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // An alarm only makes sense when a time was found in the screenshot (or one is already set).
                     if (remindAt > 0L || events.any { !it.allDay }) ReminderChip(remindAt, repeat, onRemind)
+                    if (onOpenPdf != null) {
+                        AssistChip(
+                            onClick = onOpenPdf,
+                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                            label = { Text(stringResource(R.string.chip_open_pdf)) },
+                        )
+                    }
                     FilterChip(
                         selected = done,
                         onClick = onDone,

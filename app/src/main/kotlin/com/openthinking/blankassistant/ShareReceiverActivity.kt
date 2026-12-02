@@ -10,7 +10,7 @@ import com.openthinking.blankassistant.storage.CaptureStore
 import kotlin.concurrent.thread
 
 /**
- * "Share to Thinking Space": saves shared text, links, images and audio into the album and closes. It has no
+ * "Share to Thinking Space": saves shared text, links, images, PDFs and audio into the album and closes. It has no
  * screen of its own, only a toast, so sharing feels like dropping something into a box.
  */
 class ShareReceiverActivity : Activity() {
@@ -39,8 +39,12 @@ class ShareReceiverActivity : Activity() {
         }
         if (streams.isNotEmpty()) {
             return streams.count {
-                val isAudio = (contentResolver.getType(it) ?: share.type).orEmpty().startsWith("audio/")
-                (if (isAudio) CaptureStore.saveAudio(this, it) else CaptureStore.saveImage(this, it)) != null
+                val type = (contentResolver.getType(it) ?: share.type).orEmpty()
+                when {
+                    type.startsWith("audio/") -> CaptureStore.saveAudio(this, it)
+                    type == "application/pdf" -> CaptureStore.savePdf(this, it)
+                    else -> CaptureStore.saveImage(this, it)
+                } != null
             }
         }
 

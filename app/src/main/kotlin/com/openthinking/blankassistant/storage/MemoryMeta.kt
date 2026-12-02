@@ -60,7 +60,8 @@ class MemoryMeta(context: Context) {
     /** Text OCR found in the image. null = not scanned yet, "" = scanned and nothing found. */
     fun ocr(base: String): String? = read(base, "ocr") { it.getString(0) }
 
-    fun setOcr(base: String, text: String) = write(base, "ocr", text)
+    /** null means "not read yet", so the background job reads it again. */
+    fun setOcr(base: String, text: String?) = write(base, "ocr", text)
 
     /** Forget all OCR text, so the gallery reads every screenshot again. */
     fun clearOcr() = db.execSQL("UPDATE memory SET ocr = NULL")
