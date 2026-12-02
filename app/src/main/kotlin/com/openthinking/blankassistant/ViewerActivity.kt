@@ -175,6 +175,15 @@ import timber.log.Timber
 import java.util.concurrent.Executors
 import androidx.compose.ui.text.style.TextOverflow
 import kotlin.math.max
+import kotlin.math.min
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.ui.res.pluralStringResource
+import androidx.core.content.FileProvider
+import com.openthinking.blankassistant.share.Blur
+import com.openthinking.blankassistant.share.Redact
+import java.io.File
 
 /**
  * One memory, full size: the screenshot, a text note, a reminder, and the pinned voice note.
@@ -213,6 +222,12 @@ class ViewerActivity : ComponentActivity() {
     private var tags by mutableStateOf(emptyList<Tag>())
     private var tagNames by mutableStateOf(emptyList<Pair<String, Int>>()) // every tag in use, for suggestions
     private val asrIo = Executors.newSingleThreadExecutor()
+    private var blurBusy by mutableStateOf(false)
+    private var blurRun = 0 // bumped on cancel, so a late result is dropped
+    private var blurring by mutableStateOf<Blurring?>(null)
+
+    /** The full-size image, every text line found in it (null when the text could not be read), and the lines picked. */
+    private class Blurring(val source: Bitmap, val lines: List<Redact.Box>?, val picked: Set<Redact.Box>)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -295,7 +310,8 @@ class ViewerActivity : ComponentActivity() {
                         { if (base.isNotEmpty()) startActivity(Intent(this, MemoActivity::class.java).putExtra(MemoActivity.EXTRA_NOTE_FOR, base)) }
                     },
                     onDeleteNote = ::deleteNote,
-                    onShare = ::share,
+                    onShare = { share() },
+                    onShareBlurred = ::shareBlurred,
                     onRemind = ::remind,
                     // Normal activity here, so a plain startActivity is fine (unlike from the assistant session).
                     onEdit = { startActivity(Intent().setClassName(packageName, EDITOR_ACTIVITY).setData(uri)) },
@@ -310,6 +326,21 @@ class ViewerActivity : ComponentActivity() {
                         finish()
                     },
                 )
+                if (blurBusy) {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                LoadingIndicator(Modifier.size(40.dp))
+                                Text(stringResource(R.string.blur_busy))
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { blurBusy = false; blurRun++ }) { Text(stringResource(R.string.blur_cancel)) } },
+                    )
+                }
+                blurring?.let { b ->
+                    BlurPreview(b.source, b.lines, b.picked, onShare = { blurring = null; sendBlurred(it) }, onCancel = { blurring = null })
+                }
                 if (vaultWarning) {
                     AlertDialog(
                         onDismissRequest = { vaultWarning = false },
@@ -432,15 +463,58 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
-    private fun share() {
+    private fun share(stream: Uri = uri, text: String = caption) {
         val send = Intent(Intent.ACTION_SEND).apply {
-            type = contentResolver.getType(uri) ?: "image/*"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            if (caption.isNotBlank()) putExtra(Intent.EXTRA_TEXT, caption)
-            clipData = ClipData.newRawUri("", uri) // lets the chooser pass the read grant on
+            type = contentResolver.getType(stream) ?: "image/*"
+            putExtra(Intent.EXTRA_STREAM, stream)
+            if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text)
+            clipData = ClipData.newRawUri("", stream) // lets the chooser pass the read grant on
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(send, null))
+    }
+
+    /** Reads the text at full size, picks the lines with private details, then opens the preview to check them. */
+    private fun shareBlurred() {
+        if (blurBusy) return
+        blurBusy = true
+        val run = ++blurRun
+        ocrIo.execute {
+            // Same decode as the OCR path, so the boxes are in this bitmap's pixels.
+            val bitmap = TextReader.decode(this, uri)
+            var lines: List<Redact.Box>? = null
+            var picked = emptySet<Redact.Box>()
+            if (bitmap != null) TextReader(this).use { reader ->
+                if (!reader.loaded) return@use
+                val pieces = reader.readPieces(bitmap).map { it.text to Redact.Box(it.box.left, it.box.top, it.box.right, it.box.bottom) }
+                lines = pieces.map { it.second }
+                picked = Redact.pick(pieces).toSet()
+            }
+            runOnUiThread {
+                if (run != blurRun || isDestroyed) return@runOnUiThread
+                blurBusy = false
+                if (bitmap == null) Toast.makeText(this, R.string.blur_open_failed, Toast.LENGTH_SHORT).show()
+                else blurring = Blurring(bitmap, lines, picked)
+            }
+        }
+    }
+
+    /** Writes the checked image to cacheDir/shared/ (never the gallery) and shares it. Older copies are cleared first. */
+    private fun sendBlurred(image: Bitmap) {
+        io.execute {
+            val dir = File(cacheDir, "shared")
+            dir.deleteRecursively()
+            dir.mkdirs()
+            val file = File(dir, "shared-${System.currentTimeMillis()}.png")
+            val ok = runCatching { file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                .onFailure { Timber.e(it, "Could not write the blurred copy") }.getOrDefault(false)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                // The caption is left out: it can hold the same details the blur just hid.
+                if (ok) share(FileProvider.getUriForFile(this, "$packageName.files", file), text = "")
+                else Toast.makeText(this, R.string.blur_save_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     /**
@@ -614,6 +688,7 @@ private fun ViewerScreen(
     onRecordNote: (() -> Unit)?,
     onDeleteNote: () -> Unit,
     onShare: () -> Unit,
+    onShareBlurred: () -> Unit,
     onRemind: (Long, Rule?) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -886,7 +961,22 @@ private fun ViewerScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = onShare) { Icon(Icons.Rounded.Share, contentDescription = "Share") }
+                            Box {
+                                var shareMenu by remember { mutableStateOf(false) }
+                                IconButton(onClick = { shareMenu = true }) { Icon(Icons.Rounded.Share, contentDescription = "Share") }
+                                DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.share_plain)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                        onClick = { shareMenu = false; onShare() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.share_blurred)) },
+                                        leadingIcon = { Icon(Icons.Rounded.BlurOn, contentDescription = null) },
+                                        onClick = { shareMenu = false; onShareBlurred() },
+                                    )
+                                }
+                            }
                             IconButton(onClick = { showText = true; onReadText(false) }) {
                                 Icon(Icons.Rounded.TextFields, contentDescription = "Text in image")
                             }
@@ -1180,6 +1270,68 @@ private fun ZoomView(image: ImageBitmap, onClose: () -> Unit) {
             )
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
                 Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+            }
+        }
+    }
+}
+
+/**
+ * The blurred copy, full screen, to check before it goes out: the matcher can miss things.
+ * Tapping a line of text blurs or unblurs it. Share stays off until the preview shows the current picks.
+ */
+@Composable
+private fun BlurPreview(source: Bitmap, lines: List<Redact.Box>?, start: Set<Redact.Box>, onShare: (Bitmap) -> Unit, onCancel: () -> Unit) {
+    var picked by remember { mutableStateOf(start) }
+    val shown by produceState<Pair<Set<Redact.Box>, Bitmap>?>(null, picked) {
+        val p = picked
+        value = p to withContext(Dispatchers.Default) { Blur.pixelate(source, p) }
+    }
+    val image = remember(shown) { shown?.second?.asImageBitmap() }
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(lines) {
+                        val all = lines ?: return@pointerInput
+                        detectTapGestures { tap ->
+                            // The image is drawn with ContentScale.Fit: undo that to get image pixels.
+                            val s = min(size.width / source.width.toFloat(), size.height / source.height.toFloat())
+                            val x = (tap.x - (size.width - source.width * s) / 2f) / s
+                            val y = (tap.y - (size.height - source.height * s) / 2f) / s
+                            picked = Blur.toggle(picked, all, x.toInt(), y.toInt())
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (image != null) {
+                    Image(image, contentDescription = stringResource(R.string.share_blurred), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                } else {
+                    LoadingIndicator(Modifier.size(48.dp))
+                }
+            }
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+                Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 20.dp, end = 16.dp, bottom = 12.dp)) {
+                    Text(
+                        when {
+                            lines == null -> stringResource(R.string.blur_unread)
+                            picked.isEmpty() -> stringResource(R.string.blur_none)
+                            else -> pluralStringResource(R.plurals.blur_count, picked.size, picked.size)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (!lines.isNullOrEmpty()) {
+                        Text(stringResource(R.string.blur_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                        TextButton(onClick = onCancel) { Text(stringResource(R.string.blur_cancel)) }
+                        Button(onClick = { shown?.second?.let(onShare) }, enabled = shown?.first == picked) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(stringResource(R.string.blur_share), Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
             }
         }
     }

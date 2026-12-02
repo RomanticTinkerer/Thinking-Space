@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_plain">Share</string>
+    <string name="share_blurred">Share with details blurred</string>
+    <string name="blur_busy">Finding details to blur…</string>
+    <string name="blur_none">Nothing to blur found</string>
+    <string name="blur_unread">Couldn\'t read the text in this image, so nothing is blurred</string>
+    <string name="blur_open_failed">Couldn\'t open this image</string>
+    <string name="blur_save_failed">Couldn\'t prepare the image to share</string>
+    <string name="blur_hint">Check it before you send. Tap a line of text to blur or unblur it.</string>
+    <string name="blur_share">Share</string>
+    <string name="blur_cancel">Cancel</string>
+    <plurals name="blur_count">
+        <item quantity="one">%d detail blurred</item>
+        <item quantity="other">%d details blurred</item>
+    </plurals>
+</resources>
