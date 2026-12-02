@@ -2,6 +2,7 @@ package com.openthinking.blankassistant.storage
 
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import com.openthinking.blankassistant.reminder.Repeat
 import com.openthinking.blankassistant.reminder.Rule
 
@@ -120,6 +121,17 @@ class MemoryMeta(context: Context) {
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+        }
+    }
+
+    /** Base names whose caption, OCR or transcript match what the user typed (see [SearchQuery]). Empty for blank input. */
+    fun search(input: String): Set<String> {
+        val match = SearchQuery.build(input) ?: return emptySet()
+        return try {
+            db.rawQuery("SELECT base FROM memory WHERE rowid IN (SELECT docid FROM memory_fts WHERE memory_fts MATCH ?)", arrayOf(match))
+                .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+        } catch (e: SQLiteException) {
+            emptySet()
         }
     }
 

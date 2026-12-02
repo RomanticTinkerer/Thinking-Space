@@ -2,10 +2,11 @@ package com.openthinking.blankassistant.storage
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 
 /** The SQLite file behind [MemoryMeta]. One helper per process. */
-class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 4) {
+class MemoryDb private constructor(private val context: Context) : SQLiteOpenHelper(context, "memory.db", null, 5) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -24,6 +25,7 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
         // release, but only as a frozen copy from upgrade time: later edits live here only.
         val old = context.getSharedPreferences("memory_meta", Context.MODE_PRIVATE).all
         LegacyMeta.toRows(old).values.forEach { db.putRow(it) }
+        createFts(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -35,6 +37,34 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
             db.execSQL("ALTER TABLE memory ADD COLUMN repeat TEXT")
         }
         if (oldVersion < 4) db.execSQL(EVENT_LINK)
+        if (oldVersion < 5) createFts(db)
+    }
+
+    /**
+     * Full-text index over caption, OCR and transcript. FTS4, since FTS5 is not in every Android SQLite build.
+     * It stores no text of its own (content='memory') and points at memory's implicit rowid, so that rowid must
+     * never change: rows are upserted, never REPLACEd, and nothing may VACUUM this file.
+     */
+    private fun createFts(db: SQLiteDatabase) {
+        val cols = "caption, ocr, transcript"
+        // unicode61 folds case and accents beyond ASCII ("Café" finds "cafe"). Fall back to simple if this build lacks it.
+        try {
+            db.execSQL("CREATE VIRTUAL TABLE memory_fts USING fts4(content='memory', $cols, tokenize=unicode61)")
+        } catch (e: SQLiteException) {
+            db.execSQL("CREATE VIRTUAL TABLE memory_fts USING fts4(content='memory', $cols)")
+        }
+        // FTS4 reads the old text back from memory to unindex it, hence BEFORE for removal and AFTER for adding.
+        db.execSQL("CREATE TRIGGER memory_fts_bu BEFORE UPDATE OF $cols ON memory BEGIN DELETE FROM memory_fts WHERE docid=old.rowid; END")
+        db.execSQL("CREATE TRIGGER memory_fts_bd BEFORE DELETE ON memory BEGIN DELETE FROM memory_fts WHERE docid=old.rowid; END")
+        db.execSQL(
+            "CREATE TRIGGER memory_fts_au AFTER UPDATE OF $cols ON memory BEGIN " +
+                "INSERT INTO memory_fts(docid, $cols) VALUES(new.rowid, new.caption, new.ocr, new.transcript); END",
+        )
+        db.execSQL(
+            "CREATE TRIGGER memory_fts_ai AFTER INSERT ON memory BEGIN " +
+                "INSERT INTO memory_fts(docid, $cols) VALUES(new.rowid, new.caption, new.ocr, new.transcript); END",
+        )
+        db.execSQL("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
     }
 
     companion object {
@@ -49,10 +79,16 @@ class MemoryDb private constructor(private val context: Context) : SQLiteOpenHel
     }
 }
 
-/** Writes the whole row, replacing what was there. Ticked to-dos are only added, never removed. */
+/**
+ * Writes the whole row, replacing what was there. Ticked to-dos are only added, never removed.
+ * An upsert rather than INSERT OR REPLACE: REPLACE deletes the row without firing the delete trigger and gives it a
+ * new rowid, which would leave stale entries in memory_fts.
+ */
 internal fun SQLiteDatabase.putRow(r: MemoryRow) {
     execSQL(
-        "INSERT OR REPLACE INTO memory(base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO memory(base, caption, pinned, remind_at, ocr, app, transcript, handled_at, repeat) VALUES(?,?,?,?,?,?,?,?,?) " +
+            "ON CONFLICT(base) DO UPDATE SET caption=excluded.caption, pinned=excluded.pinned, remind_at=excluded.remind_at, " +
+            "ocr=excluded.ocr, app=excluded.app, transcript=excluded.transcript, handled_at=excluded.handled_at, repeat=excluded.repeat",
         arrayOf<Any?>(r.base, r.caption, if (r.pinned) 1 else 0, r.remindAt, r.ocr, r.app, r.transcript, r.handledAt, r.repeat),
     )
     r.done.forEach { execSQL("INSERT OR IGNORE INTO todo_done(base, item) VALUES(?,?)", arrayOf(r.base, it)) }
