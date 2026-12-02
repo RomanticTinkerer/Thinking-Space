@@ -67,13 +67,17 @@ object LegacyMeta {
         return map
     }
 
-    /** Restore rule: local values win, the backup only fills what is missing here. Ticked to-dos are joined. */
+    /**
+     * Restore rule: local values win, the backup only fills what is missing here. Ticked to-dos are joined.
+     * A reminder handled here is not brought back, and a one-time reminder here does not pick up the backup's repeat.
+     */
     fun merge(local: MemoryRow?, incoming: MemoryRow): MemoryRow {
         if (local == null) return incoming
+        val takeReminder = local.remindAt <= 0L && local.handledAt <= 0L // the backup's time and rule travel together
         return local.copy(
             caption = local.caption?.takeIf { it.isNotBlank() } ?: incoming.caption,
             pinned = local.pinned || incoming.pinned,
-            remindAt = if (local.remindAt > 0L) local.remindAt else incoming.remindAt,
+            remindAt = if (takeReminder) incoming.remindAt else local.remindAt,
             ocr = local.ocr ?: incoming.ocr,
             app = local.app?.takeIf { it.isNotEmpty() } ?: incoming.app,
             transcript = local.transcript ?: incoming.transcript,
@@ -81,7 +85,7 @@ object LegacyMeta {
             kept = local.kept + (incoming.kept - local.dismissed), // what this phone decided wins
             dismissed = local.dismissed + (incoming.dismissed - local.kept),
             handledAt = if (local.handledAt > 0L) local.handledAt else incoming.handledAt,
-            repeat = local.repeat ?: incoming.repeat,
+            repeat = local.repeat ?: incoming.repeat.takeIf { takeReminder },
         )
     }
 }

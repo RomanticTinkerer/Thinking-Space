@@ -84,7 +84,9 @@ object Reminders {
     fun cancel(context: Context, image: Uri, base: String) {
         context.getSystemService(AlarmManager::class.java)?.cancel(alarmIntent(context, image, base))
         cancelSnoozed(context, image, base)
-        MemoryMeta(context).setReminderAt(base, 0L)
+        val meta = MemoryMeta(context)
+        meta.setReminderAt(base, 0L)
+        meta.setRepeat(base, null, 0L) // so a later one-time reminder here doesn't inherit the old rule
     }
 
     @Synchronized
@@ -96,7 +98,10 @@ object Reminders {
         val shots = CaptureStore.listShots(context).associateBy { it.baseName }
         val now = System.currentTimeMillis()
 
-        for ((base, at) in pending) {
+        for (base in pending.keys) {
+            // Read again: listShots() is slow and the user may have cancelled or moved this reminder meanwhile.
+            val at = meta.reminderAt(base)
+            if (at <= 0L) continue
             val shot = shots[base]
             if (shot == null) {
                 meta.setReminderAt(base, 0L)
@@ -115,15 +120,18 @@ object Reminders {
     private fun fire(context: Context, image: Uri, base: String) {
         val meta = MemoryMeta(context)
         val at = meta.reminderAt(base)
+        if (at <= 0L) return // nothing booked: a late or duplicate alarm after Done or cancel
         val rule = meta.repeat(base)
         val now = System.currentTimeMillis()
         // rearm() and a late alarm can both arrive for one time. The first moved the series on, so skip the second.
-        if (rule != null && at > now) return
+        // A minute of slack, so an alarm that lands a bit early (clock change, inexact fallback) still counts.
+        if (rule != null && at > now + DateUtils.MINUTE_IN_MILLIS) return
         notify(context, image, base)
         // Count from the series' first time (or the booked one), never from now, so a late alarm does not shift it
-        // and a monthly 31st comes back to the 31st after February.
-        if (rule != null && at > 0L) {
-            schedule(context, image, base, Repeat.next(meta.repeatFrom(base) ?: at, rule, ZoneId.systemDefault(), now))
+        // and a monthly 31st comes back to the 31st after February. Past [at] too, so an early alarm books the next one.
+        if (rule != null) {
+            val from = meta.repeatFrom(base)?.takeIf { it > 0L } ?: at
+            schedule(context, image, base, Repeat.next(from, rule, ZoneId.systemDefault(), maxOf(now, at)))
         } else {
             meta.setReminderAt(base, 0L)
         }
@@ -231,6 +239,18 @@ object Reminders {
         override fun onReceive(context: Context, intent: Intent) {
             val image = intent.data ?: return
             val base = intent.getStringExtra(EXTRA_BASE) ?: return
+            // Off the main thread: fire() can wait on rearm(), which does slow MediaStore work under the same lock.
+            val pending = goAsync()
+            Thread {
+                try {
+                    handle(context, intent, image, base)
+                } finally {
+                    pending.finish()
+                }
+            }.start()
+        }
+
+        private fun handle(context: Context, intent: Intent, image: Uri, base: String) {
             when (intent.action) {
                 ACTION_DONE -> {
                     val meta = MemoryMeta(context)

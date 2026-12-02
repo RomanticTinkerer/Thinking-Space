@@ -3,6 +3,7 @@ package com.openthinking.blankassistant.reminder
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 
 class QuietTest {
@@ -74,5 +75,13 @@ class QuietTest {
         val fallEve = at(2026, 10, 31, 23, 30, z = ny)
         val fallExpected = at(2026, 11, 1, 7, 0, z = ny)
         assertEquals(fallExpected, Quiet.shift(fallEve, 22 * 60, 7 * 60, ny))
+    }
+
+    @Test fun fallBackOverlapEndsAfterAt() {
+        val ny = ZoneId.of("America/New_York")
+        // 01:10 happens twice on 1 Nov 2026. The second one (EST) must shift to 01:30 EST, not back to 01:30 EDT.
+        val input = OffsetDateTime.parse("2026-11-01T01:10-05:00").toInstant().toEpochMilli()
+        val expected = OffsetDateTime.parse("2026-11-01T01:30-05:00").toInstant().toEpochMilli()
+        assertEquals(expected, Quiet.shift(input, 22 * 60, 90, ny))
     }
 }

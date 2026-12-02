@@ -48,8 +48,9 @@ class MemoryMeta(context: Context) {
     /** The first time of the series, which every repeat is counted from (so a monthly 31st comes back after February). */
     fun repeatFrom(base: String): Long? = read(base, "repeat") { it.getString(0) }?.substringAfter('@', "")?.toLongOrNull()
 
-    /** Stored as "MONTHLY@<first time>" so backups carry both in one value. */
-    fun setRepeat(base: String, rule: Rule?, from: Long) = write(base, "repeat", rule?.let { "${it.name}@$from" })
+    /** Stored as "MONTHLY@<first time>" so backups carry both in one value. No anchor when [from] is not a real time. */
+    fun setRepeat(base: String, rule: Rule?, from: Long) =
+        write(base, "repeat", rule?.let { if (from > 0L) "${it.name}@$from" else it.name })
 
     /** All pending reminders: base name to scheduled epoch millis. */
     fun reminders(): Map<String, Long> = db.rawQuery("SELECT base, remind_at FROM memory WHERE remind_at > 0", null).use { c ->

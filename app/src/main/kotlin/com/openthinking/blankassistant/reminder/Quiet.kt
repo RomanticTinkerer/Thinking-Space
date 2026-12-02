@@ -35,7 +35,10 @@ object Quiet {
             local.toLocalDate()
         }
 
-        return targetDate.atTime(end).atZone(zone).toInstant().toEpochMilli()
+        val shifted = targetDate.atTime(end).atZone(zone)
+        // In a fall-back overlap the earlier offset can land before [at]; then the later one is the real end.
+        val ms = shifted.toInstant().toEpochMilli()
+        return if (ms < at) shifted.withLaterOffsetAtOverlap().toInstant().toEpochMilli() else ms
     }
 
     private fun toLocalTime(minuteOfDay: Int): LocalTime {

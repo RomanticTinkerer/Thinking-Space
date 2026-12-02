@@ -94,4 +94,11 @@ class LegacyMetaTest {
         assertEquals(local, LegacyMeta.merge(local, backup))
         assertEquals(local, LegacyMeta.merge(local, MemoryRow("S")))
     }
+
+    @Test
+    fun handledReminderStaysDoneAndOneTimeStaysOneTime() {
+        val backup = MemoryRow("S", remindAt = 5L, repeat = "DAILY@5")
+        assertEquals(0L, LegacyMeta.merge(MemoryRow("S", handledAt = 3L), backup).remindAt)
+        assertNull(LegacyMeta.merge(MemoryRow("S", remindAt = 7L), backup).repeat)
+    }
 }
