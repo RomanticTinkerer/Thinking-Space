@@ -18,7 +18,7 @@ import java.io.IOException
  * On Android 10+ an app can add and read back its own media this way without any storage permission.
  *
  * Layout:
- * - screenshots: `Pictures/OpenThinking Space Screenshots/Screenshot<N>.png`  (its own album)
+ * - screenshots: `Pictures/OpenThinking Space Screenshots/Screenshot<N>.webp` (its own album; older ones are .png)
  * - voice notes: `Recordings/OTSVoiceNotes/Screenshot<N>_Note.m4a`            (`Music/` before Android 12)
  * - shared PDFs: `Documents/OTSPapers/Screenshot<N>.pdf`                     (the screenshot is page 1)
  *
@@ -37,7 +37,10 @@ object CaptureStore {
     private const val MAX_NAME_TRIES = 500
     private const val MAX_SHARED_PX = 4096
 
-    private val SHOT_NAME = Regex("""^Screenshot(\d+)\.png$""")
+    private val SHOT_BASE = Regex("""^Screenshot(\d+)$""")
+
+    // New memories are lossless WebP; ones saved before that stay .png and keep working.
+    private val IMAGE_NAME = Regex("""^(.+)\.(?:png|webp)$""")
 
     // MediaStore renames on a name clash ("Screenshot1_Note (1).m4a"); still the same note.
     private val NOTE_NAME = Regex("""^(.+)$NOTE_SUFFIX(?: \(\d+\))?\.m4a$""")
@@ -100,32 +103,41 @@ object CaptureStore {
         }
 
     /**
-     * Saves [bitmap] as the next `Screenshot<N>.png` in the album. Returns the Uri and the base name
+     * Saves [bitmap] as the next `Screenshot<N>.webp` (lossless) in the album. Returns the Uri and the base name
      * (`Screenshot<N>`) to use for the voice note, or null on failure.
      */
     fun saveScreenshot(context: Context, bitmap: Bitmap): Pair<Uri, String>? {
-        val png = java.io.ByteArrayOutputStream().also {
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "PNG compression failed" }
+        val webp = java.io.ByteArrayOutputStream().also {
+            // Lossless either way; for WebP lossless the number is effort, and 100 is slow on a big screenshot.
+            check(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 75, it)) { "WebP compression failed" }
         }.toByteArray()
-        return saveShot(context, null) { it.write(png) }
+        return saveShot(context, null, "webp") { it.write(webp) }
     }
 
-    /** Restores [source] as `<preferredBase>.png`, or as the next free `Screenshot<N>.png` if that name is taken. */
-    fun saveScreenshotFile(context: Context, source: File, preferredBase: String): Pair<Uri, String>? =
-        saveShot(context, preferredBase) { out -> source.inputStream().use { it.copyTo(out) } }
+    /**
+     * Restores [source] as `<preferredBase>.<ext>` ([ext] is "png" or "webp"), or as the next free
+     * `Screenshot<N>` if a memory already uses that base name.
+     */
+    fun saveScreenshotFile(context: Context, source: File, preferredBase: String, ext: String): Pair<Uri, String>? =
+        saveShot(context, preferredBase, ext) { out -> source.inputStream().use { it.copyTo(out) } }
 
-    private fun saveShot(context: Context, preferredBase: String?, write: (java.io.OutputStream) -> Unit): Pair<Uri, String>? {
-        var n = nextNumber(context)
-        var base = preferredBase ?: "Screenshot${n++}"
+    /** The memory base name of an album image (`Screenshot3.webp` -> `Screenshot3`), or null if it isn't one. */
+    fun baseOf(displayName: String): String? = IMAGE_NAME.find(displayName)?.groupValues?.get(1)
+
+    private fun saveShot(context: Context, preferredBase: String?, ext: String, write: (java.io.OutputStream) -> Unit): Pair<Uri, String>? {
+        // Bases, not file names: Screenshot3.png must block Screenshot3.webp, or two memories would share notes.
+        val taken = existingImages(context).keys
+        var n = nextNumber(taken)
+        var base = preferredBase?.takeIf { it !in taken } ?: "Screenshot${n++}"
         repeat(MAX_NAME_TRIES) {
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "$base.png")
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "$base.$ext")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/$ext")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, albumPath)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = insert(context, imagesCollection, values, write) ?: return null
-            if (displayName(context, uri) == "$base.png") return uri to base
+            if (displayName(context, uri) == "$base.$ext") return uri to base
             // The name is taken (maybe by a file from an earlier install we can't see), so
             // MediaStore renamed ours. Take the next number instead of keeping "Screenshot1 (2)".
             context.contentResolver.delete(uri, null, null)
@@ -270,7 +282,7 @@ object CaptureStore {
         }
     }
 
-    /** Album screenshots by display name, with their Uri and size in bytes. */
+    /** Album screenshots by base name (see [baseOf]), with their Uri and size in bytes. */
     fun existingImages(context: Context): Map<String, Pair<Uri, Long>> {
         val images = HashMap<String, Pair<Uri, Long>>()
         context.contentResolver.query(
@@ -281,8 +293,8 @@ object CaptureStore {
             null,
         )?.use { c ->
             while (c.moveToNext()) {
-                val name = c.getString(1) ?: continue
-                images[name] = ContentUris.withAppendedId(imagesCollection, c.getLong(0)) to c.getLong(2)
+                val base = baseOf(c.getString(1) ?: continue) ?: continue
+                images[base] = ContentUris.withAppendedId(imagesCollection, c.getLong(0)) to c.getLong(2)
             }
         }
         return images
@@ -307,8 +319,7 @@ object CaptureStore {
             "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC",
         )?.use { c ->
             while (c.moveToNext()) {
-                val name = c.getString(1) ?: continue
-                val base = name.removeSuffix(".png")
+                val base = baseOf(c.getString(1) ?: continue) ?: continue
                 shots += Shot(ContentUris.withAppendedId(imagesCollection, c.getLong(0)), base, notes[base], pdfs[base])
             }
         }
@@ -317,8 +328,8 @@ object CaptureStore {
 
     /** The voice note pinned to the screenshot at [imageUri], if any. */
     fun findNote(context: Context, imageUri: Uri): Uri? {
-        val name = displayName(context, imageUri) ?: return null
-        return notesByBaseName(context)[name.removeSuffix(".png")]
+        val base = displayName(context, imageUri)?.let(::baseOf) ?: return null
+        return notesByBaseName(context)[base]
     }
 
     /** The PDF the memory [baseName] was made from, if any. */
@@ -336,7 +347,7 @@ object CaptureStore {
     /** Deletes the screenshot, its note and its PDF. */
     fun delete(context: Context, imageUri: Uri) {
         findNote(context, imageUri)?.let { context.contentResolver.delete(it, null, null) }
-        displayName(context, imageUri)?.let { findPdf(context, it.removeSuffix(".png")) }?.let { context.contentResolver.delete(it, null, null) }
+        displayName(context, imageUri)?.let(::baseOf)?.let { findPdf(context, it) }?.let { context.contentResolver.delete(it, null, null) }
         context.contentResolver.delete(imageUri, null, null)
     }
 
@@ -362,23 +373,11 @@ object CaptureStore {
         return map
     }
 
-    // ponytail: scans the album for the highest number. Files from a previous install are invisible
-    // to a scoped-storage query (MediaStore then renames on collision); fine until that matters.
-    private fun nextNumber(context: Context): Int {
-        var max = 0
-        context.contentResolver.query(
-            imagesCollection,
-            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
-            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-            arrayOf("$albumPath%"),
-            null,
-        )?.use { c ->
-            while (c.moveToNext()) {
-                SHOT_NAME.find(c.getString(0) ?: continue)?.let { max = maxOf(max, it.groupValues[1].toInt()) }
-            }
-        }
-        return max + 1
-    }
+    // ponytail: the highest number among the album's bases (.png and .webp both count, so none is reused).
+    // Files from a previous install are invisible to a scoped-storage query (MediaStore then renames
+    // on collision); fine until that matters.
+    private fun nextNumber(bases: Set<String>): Int =
+        (bases.mapNotNull { SHOT_BASE.find(it)?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 0) + 1
 
     /** Inserts a pending row, streams the bytes in, then publishes it; rolls the row back on any failure. */
     private fun insert(

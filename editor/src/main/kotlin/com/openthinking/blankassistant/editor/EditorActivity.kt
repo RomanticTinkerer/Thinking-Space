@@ -93,8 +93,10 @@ class EditorActivity : ComponentActivity() {
     }
 
     private fun write(uri: Uri, bitmap: Bitmap): Boolean = runCatching {
-        // "wt" = truncate; without it a smaller (cropped) PNG would leave stale trailing bytes.
-        contentResolver.openOutputStream(uri, "wt")?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } == true
+        // Keep the file's own format: new memories are lossless WebP, older ones PNG.
+        val format = if (contentResolver.getType(uri) == "image/webp") Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.PNG
+        // "wt" = truncate; without it a smaller (cropped) image would leave stale trailing bytes.
+        contentResolver.openOutputStream(uri, "wt")?.use { bitmap.compress(format, 100, it) } == true
     }.onFailure {
     }.getOrDefault(false)
 

@@ -286,7 +286,7 @@ class ViewerActivity : ComponentActivity() {
         io.execute {
             val bitmap = decode()
             val found = CaptureStore.findNote(this, uri)
-            val name = CaptureStore.displayName(this, uri)?.removeSuffix(".png").orEmpty()
+            val name = CaptureStore.displayName(this, uri)?.let(CaptureStore::baseOf).orEmpty()
             val paper = name.takeIf { it.isNotEmpty() }?.let { CaptureStore.findPdf(this, it) }
             val handled = meta.handledAt(name)
             val rule = meta.repeat(name)
@@ -334,7 +334,7 @@ class ViewerActivity : ComponentActivity() {
 
     private fun share() {
         val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
+            type = contentResolver.getType(uri) ?: "image/*"
             putExtra(Intent.EXTRA_STREAM, uri)
             if (caption.isNotBlank()) putExtra(Intent.EXTRA_TEXT, caption)
             clipData = ClipData.newRawUri("", uri) // lets the chooser pass the read grant on

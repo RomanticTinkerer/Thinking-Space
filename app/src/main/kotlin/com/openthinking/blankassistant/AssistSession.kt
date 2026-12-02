@@ -179,7 +179,7 @@ class AssistSession(sessionContext: Context) :
         edited = true
         uiScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                val base = CaptureStore.displayName(context, uri)?.removeSuffix(".png")
+                val base = CaptureStore.displayName(context, uri)?.let(CaptureStore::baseOf)
                 val shot = runCatching {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -519,7 +519,7 @@ class AssistSession(sessionContext: Context) :
 
     private fun share(uri: Uri) {
         val send = Intent(Intent.ACTION_SEND)
-            .setType("image/png")
+            .setType(context.contentResolver.getType(uri) ?: "image/*")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivityFromSession(Intent.createChooser(send, null))

@@ -32,7 +32,7 @@ object MoveCandidates {
      */
     fun move(context: Context, m: Move, at: Long): Boolean {
         val base = m.candidate.id
-        val image = CaptureStore.existingImages(context)["$base.png"]?.first ?: return false
+        val image = CaptureStore.existingImages(context)[base]?.first ?: return false
         Reminders.schedule(context, image, base, at)
         moveEvents(context, base, at - m.candidate.at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
         return true

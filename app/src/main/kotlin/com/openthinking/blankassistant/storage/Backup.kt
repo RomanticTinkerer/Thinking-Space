@@ -198,8 +198,8 @@ object BackupCrypto {
 
 /**
  * Streams all memories into an encrypted zip and back.
- * Zip layout: `meta.json`, then per memory `images/<base>.png` followed by `notes/<base>_Note.m4a`
- * and `papers/<base>.pdf`. Older backups have no `papers/` entries and older apps skip them.
+ * Zip layout: `meta.json`, then per memory `images/<base>.webp` (or `.png` for older memories) followed by
+ * `notes/<base>_Note.m4a` and `papers/<base>.pdf`. Older backups have no `papers/` entries and older apps skip them.
  */
 object Backup {
     const val KEY_LAST_BACKUP = "last_backup"
@@ -245,7 +245,9 @@ object Backup {
                         Timber.w("Skipping unreadable image ${shot.uri}")
                         return@forEachIndexed
                     }
-                    zip.putNextEntry(ZipEntry("images/${shot.baseName}.png"))
+                    // Under its real extension: a .webp stored as .png would restore with the wrong type.
+                    val ext = if (resolver.getType(shot.uri) == "image/webp") "webp" else "png"
+                    zip.putNextEntry(ZipEntry("images/${shot.baseName}.$ext"))
                     img.use { it.copyTo(zip) }
                     zip.closeEntry()
                     saved++
@@ -308,18 +310,18 @@ object Backup {
                                     onProgress("Reading metadata...")
                                     metaJson = zip.readBytes().toString(Charsets.UTF_8)
                                 }
-                                name.startsWith("images/") && name.endsWith(".png") && name.count { it == '/' } == 1 -> {
+                                name.startsWith("images/") && name.count { it == '/' } == 1 && CaptureStore.baseOf(name) != null -> {
                                     val fileName = name.removePrefix("images/")
-                                    val oldBase = fileName.removeSuffix(".png")
+                                    val oldBase = CaptureStore.baseOf(fileName)!!
                                     withTemp(context, zip) { temp ->
-                                        val local = existing[fileName]
+                                        val local = existing[oldBase]
                                         if (local != null && sameContent(context, temp, local.first, local.second)) {
                                             skippedCount++
                                             baseRemap[oldBase] = oldBase
                                             onProgress("Skipping $fileName (already present)...")
                                         } else {
                                             onProgress("Restoring $fileName...")
-                                            val saved = CaptureStore.saveScreenshotFile(context, temp, oldBase)
+                                            val saved = CaptureStore.saveScreenshotFile(context, temp, oldBase, fileName.substringAfterLast('.'))
                                             if (saved != null) {
                                                 baseRemap[oldBase] = saved.second
                                                 restoredCount++
