@@ -98,4 +98,28 @@ class TodosTest {
         val split = Todos.split(listOf("To do: send the deck\nI'll send the deck"), "")
         assertEquals(listOf("Send the deck"), split.direct)
     }
+
+    @Test fun screenshotPaymentRequestLandsInSuggestions() {
+        val split = Todos.split(listOf(""), "Sam requested ₹500 from you")
+        assertTrue(split.direct.isEmpty())
+        assertTrue(split.waiting.isEmpty())
+        assertEquals(listOf("Pay Sam ₹500"), split.suggested)
+    }
+
+    @Test fun captionPaymentRequestIsDirectAndWaitingIsWaiting() {
+        val split = Todos.split(listOf("You owe Sam $12.50\nYou requested $20 from Sam"), "")
+        assertEquals(listOf("Pay Sam $12.50"), split.direct)
+        assertEquals(listOf(Promise("Pay $20", "Sam")), split.waiting)
+        assertTrue(split.suggested.isEmpty())
+    }
+
+    @Test fun moneyItemAlreadyFoundByExistingParsersIsNotDuplicated() {
+        val split = Todos.split(
+            listOf("To do: Pay Sam ₹500\nI'll pay Alex $10\nPriya will pay $20"),
+            "Sam requested ₹500\nAlex has requested $10\nYou requested $20 from Priya",
+        )
+        assertEquals(listOf("Pay Sam ₹500", "Pay Alex $10"), split.direct)
+        assertEquals(listOf(Promise("Pay $20", "Priya")), split.waiting)
+        assertTrue(split.suggested.isEmpty())
+    }
 }
