@@ -36,6 +36,10 @@ class ShareReceiverActivity : Activity() {
             Intent.ACTION_SEND_MULTIPLE ->
                 IntentCompat.getParcelableArrayListExtra(share, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else -> listOfNotNull(IntentCompat.getParcelableExtra(share, Intent.EXTRA_STREAM, Uri::class.java))
+        }.filterNot {
+            // We read these in our own process, so a Uri into our own files (the vault) would be readable here.
+            // Another app could use that to copy vaulted items back out to public storage.
+            it.scheme == "file" || it.authority?.startsWith(packageName) == true
         }
         if (streams.isNotEmpty()) {
             return streams.count {
