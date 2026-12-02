@@ -202,13 +202,7 @@ object CaptureStore {
         var saved: Pair<Uri, String>? = null
         renderPdf(context, source, 1) { saved = saveScreenshot(context, it) }
         val (uri, base) = saved ?: return null
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "$base.pdf")
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, papersPath)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val pdf = insert(context, filesCollection, values) { out ->
+        val pdf = insertPdf(context, base) { out ->
             context.contentResolver.openInputStream(source)?.use { it.copyTo(out) } ?: throw IOException("Can't reopen $source")
         }
         if (pdf == null) {
@@ -218,6 +212,20 @@ object CaptureStore {
             MemoryMeta(context).setOcr(base, null) // the job may have read only page 1 before the PDF landed
         }
         return pdf?.let { uri }
+    }
+
+    /** Restores [source] as `<baseName>.pdf`, the PDF of memory [baseName]. Returns its Uri, or null on failure. */
+    fun savePdfFile(context: Context, source: File, baseName: String): Uri? =
+        insertPdf(context, baseName) { out -> source.inputStream().use { it.copyTo(out) } }
+
+    private fun insertPdf(context: Context, baseName: String, write: (java.io.OutputStream) -> Unit): Uri? {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$baseName.pdf")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, papersPath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        return insert(context, filesCollection, values, write)
     }
 
     /**
@@ -282,6 +290,9 @@ object CaptureStore {
 
     /** Base names that already have a voice note. */
     fun noteBaseNames(context: Context): Set<String> = notesByBaseName(context).keys
+
+    /** Base names that already have a PDF. */
+    fun pdfBaseNames(context: Context): Set<String> = pdfsByBaseName(context).keys
 
     /** Newest first. */
     fun listShots(context: Context): List<Shot> {

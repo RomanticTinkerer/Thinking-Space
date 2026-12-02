@@ -198,7 +198,8 @@ object BackupCrypto {
 
 /**
  * Streams all memories into an encrypted zip and back.
- * Zip layout: `meta.json`, then per memory `images/<base>.png` followed by `notes/<base>_Note.m4a`.
+ * Zip layout: `meta.json`, then per memory `images/<base>.png` followed by `notes/<base>_Note.m4a`
+ * and `papers/<base>.pdf`. Older backups have no `papers/` entries and older apps skip them.
  */
 object Backup {
     const val KEY_LAST_BACKUP = "last_backup"
@@ -256,6 +257,14 @@ object Backup {
                         note.use { it.copyTo(zip) }
                         zip.closeEntry()
                     }
+
+                    val pdf = shot.pdfUri?.let { runCatching { resolver.openInputStream(it) }.getOrNull() }
+                    if (shot.pdfUri != null && pdf == null) Timber.w("Skipping unreadable PDF ${shot.pdfUri}")
+                    if (pdf != null) {
+                        zip.putNextEntry(ZipEntry("papers/${shot.baseName}.pdf"))
+                        pdf.use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
                 }
             } }
 
@@ -284,6 +293,7 @@ object Backup {
                 // Snapshots from before the restore. Only these count as already present.
                 val existing = CaptureStore.existingImages(context)
                 val notesBefore = CaptureStore.noteBaseNames(context)
+                val pdfsBefore = CaptureStore.pdfBaseNames(context)
                 // Backup base name -> local base name, only for images that made it in (or were already here).
                 val baseRemap = mutableMapOf<String, String>()
                 var metaJson: String? = null
@@ -328,6 +338,19 @@ object Backup {
                                         withTemp(context, zip) { temp ->
                                             if (CaptureStore.saveVoiceNote(context, temp, target) == null) {
                                                 Timber.w("Could not restore note for $target")
+                                            }
+                                        }
+                                    }
+                                }
+                                name.startsWith("papers/") && name.endsWith(".pdf") -> {
+                                    val oldBase = name.removePrefix("papers/").removeSuffix(".pdf")
+                                    val target = baseRemap[oldBase]
+                                    // Same as notes: the PDF follows its image, and one already here is kept.
+                                    if (target != null && target !in pdfsBefore) {
+                                        onProgress("Restoring PDF for $target...")
+                                        withTemp(context, zip) { temp ->
+                                            if (CaptureStore.savePdfFile(context, temp, target) == null) {
+                                                Timber.w("Could not restore PDF for $target")
                                             }
                                         }
                                     }
