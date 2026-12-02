@@ -60,6 +60,9 @@ object CaptureStore {
         /** Suggestions the user added or said are not a to-do. */
         val keptTodos: Set<String> = emptySet(),
         val dismissedTodos: Set<String> = emptySet(),
+        /** Pending reminder and when it was marked handled (epoch millis), 0 if none. */
+        val remindAt: Long = 0L,
+        val handledAt: Long = 0L,
     )
 
     private val imagesCollection: Uri

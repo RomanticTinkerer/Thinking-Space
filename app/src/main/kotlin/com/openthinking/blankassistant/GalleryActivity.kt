@@ -151,6 +151,16 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.ui.res.stringResource
 import androidx.compose.material3.Surface
 import androidx.compose.ui.text.style.TextDecoration
+import android.text.format.DateUtils
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.ui.platform.LocalContext
+import com.openthinking.blankassistant.today.Agenda
+import com.openthinking.blankassistant.today.Agendas
+import com.openthinking.blankassistant.today.Entry
+import com.openthinking.blankassistant.today.Kind
+import com.openthinking.blankassistant.ui.appPrefs
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -181,6 +191,7 @@ class GalleryActivity : ComponentActivity() {
     private var noteOpen by mutableStateOf(false)
     private var groupByApp by mutableStateOf(true)
     private var layout by mutableStateOf(GalleryLayout.Staggered)
+    private var byDeadline by mutableStateOf(false)
     // A delete waiting for its Undo snackbar to run out. Hidden from the list until it is committed.
     private var pendingDelete by mutableStateOf(emptyList<Shot>())
     private var deleteTick by mutableIntStateOf(0)
@@ -189,6 +200,7 @@ class GalleryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         layout = GalleryLayout.entries.firstOrNull { it.name == AppSettings.prefs(this).getString(AppSettings.LAYOUT, null) } ?: GalleryLayout.Staggered
+        byDeadline = appPrefs(this).getBoolean(PREF_TODO_BY_DEADLINE, false)
         noteOpen = intent.getBooleanExtra(EXTRA_NEW_NOTE, false) || intent.getStringExtra(EXTRA_NEW_NOTE) == "true" // the "New note" launcher shortcut
         setContent {
             OtsTheme {
@@ -203,6 +215,11 @@ class GalleryActivity : ComponentActivity() {
                         AppSettings.prefs(this).edit().putString(AppSettings.LAYOUT, it.name).apply()
                     },
                     groupByApp = groupByApp,
+                    byDeadline = byDeadline,
+                    onByDeadline = {
+                        byDeadline = it
+                        appPrefs(this).edit().putBoolean(PREF_TODO_BY_DEADLINE, it).apply()
+                    },
                     onNoteOpen = { noteOpen = it },
                     onNote = { text ->
                         io.execute {
@@ -333,6 +350,8 @@ class GalleryActivity : ComponentActivity() {
                     doneTodos = m.done,
                     keptTodos = m.kept,
                     dismissedTodos = m.dismissed,
+                    remindAt = m.remindAt,
+                    handledAt = m.handledAt,
                 ).withTodos()
             }
         runOnUiThread {
@@ -414,6 +433,7 @@ class GalleryActivity : ComponentActivity() {
 }
 
 private const val EXTRA_NEW_NOTE = "new_note"
+private const val PREF_TODO_BY_DEADLINE = "todo_by_deadline"
 
 /** Set by the viewer's Delete just before it opens the gallery, which then deletes it with Undo. */
 internal var deleteHandoff: Uri? = null
@@ -454,6 +474,8 @@ private fun GalleryScreen(
     layout: GalleryLayout,
     onLayout: (GalleryLayout) -> Unit,
     groupByApp: Boolean,
+    byDeadline: Boolean,
+    onByDeadline: (Boolean) -> Unit,
     onNoteOpen: (Boolean) -> Unit,
     onNote: (String) -> Unit,
     onMemo: () -> Unit,
@@ -473,6 +495,28 @@ private fun GalleryScreen(
 ) {
     var section by rememberSaveable { mutableStateOf(Section.Memories) }
     val openTodos = shots.orEmpty().sumOf { s -> s.todos.count { it !in s.doneTodos } }
+    // When each to-do is due by its own words (base to item), worked out once per list change since it runs the date parser.
+    val now = remember(shots) { System.currentTimeMillis() }
+    val dues = remember(shots) {
+        val zone = ZoneId.systemDefault()
+        buildMap<Pair<String, String>, Long> { shots.orEmpty().forEach { s -> s.todos.forEach { item -> Todos.due(item, now, zone)?.let { put(s.baseName to item, it) } } } }
+    }
+    val fallbackTitle = stringResource(R.string.today_fallback_title)
+    val agenda = remember(shots, dues) {
+        val all = shots.orEmpty()
+        Agendas.build(
+            reminders = all.filter { it.remindAt > 0 }.map { s ->
+                val title = s.caption.lineSequence().firstOrNull { it.isNotBlank() } ?: s.todos.firstOrNull() ?: fallbackTitle
+                Entry(s.baseName, title, s.remindAt, Kind.REMINDER)
+            },
+            dueTodos = all.flatMap { s ->
+                s.todos.filter { it !in s.doneTodos }.mapNotNull { item -> dues[s.baseName to item]?.let { Entry(s.baseName, item, it, Kind.TODO) } }
+            },
+            handled = all.filter { it.remindAt > 0 && it.handledAt >= it.remindAt }.map { it.baseName }.toSet(),
+            now = now,
+            zone = ZoneId.systemDefault(),
+        )
+    }
     // Long-press a card to start selecting; while anything is selected, taps toggle cards.
     var selected by remember { mutableStateOf(emptySet<Uri>()) }
     var query by remember { mutableStateOf("") }
@@ -625,7 +669,7 @@ private fun GalleryScreen(
     ) { padding ->
         when {
             shots == null -> Unit
-            section == Section.Todos -> TodoList(shots, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
+            section == Section.Todos -> TodoList(shots, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
             shots.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
@@ -669,6 +713,7 @@ private fun GalleryScreen(
                             )
                         }
                         if (!isDefault) DefaultBanner(onSetDefault)
+                        TodayStrip(agenda) { e -> shots.firstOrNull { it.baseName == e.base }?.let(onOpen) }
                         TextField(
                             value = query,
                             onValueChange = { query = it },
@@ -824,13 +869,24 @@ private fun Dock(section: Section, openTodos: Int, onSection: (Section) -> Unit)
 @Composable
 private fun TodoList(
     shots: List<Shot>,
+    dues: Map<Pair<String, String>, Long>,
+    now: Long,
+    byDeadline: Boolean,
+    onByDeadline: (Boolean) -> Unit,
     loadThumb: suspend (Uri) -> ImageBitmap?,
     padding: PaddingValues,
     onOpen: (Shot) -> Unit,
     onTodo: (Shot, String, Boolean) -> Unit,
     onSuggestion: (Shot, String, Int) -> Unit,
 ) {
-    val groups = shots.filter { it.todos.isNotEmpty() }.sortedBy { s -> s.todos.all { it in s.doneTodos } } // stable: newest first within each
+    // A to-do's own date wins, else the memory's reminder.
+    fun due(s: Shot, item: String): Long? = dues[s.baseName to item] ?: s.remindAt.takeIf { it > 0 }
+    fun soonest(s: Shot): Long = s.todos.filter { it !in s.doneTodos }.minOfOrNull { due(s, it) ?: Long.MAX_VALUE } ?: Long.MAX_VALUE
+    // Sorts are stable, so ties (and everything with no due date) stay newest first.
+    val groups = shots.filter { it.todos.isNotEmpty() }.sortedWith(
+        if (byDeadline) compareBy<Shot>({ s -> s.todos.all { it in s.doneTodos } }, { soonest(it) })
+        else compareBy<Shot> { s -> s.todos.all { it in s.doneTodos } },
+    )
     val open = groups.sumOf { s -> s.todos.count { it !in s.doneTodos } }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -854,6 +910,19 @@ private fun TodoList(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                    ToggleButton(
+                        checked = !byDeadline,
+                        onCheckedChange = { onByDeadline(false) },
+                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                    ) { Text(stringResource(R.string.todo_order_newest)) }
+                    ToggleButton(
+                        checked = byDeadline,
+                        onCheckedChange = { onByDeadline(true) },
+                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                    ) { Text(stringResource(R.string.todo_order_deadline)) }
+                }
             }
         }
         if (groups.isEmpty() && shots.none { it.waiting.isNotEmpty() || it.suggested.isNotEmpty() }) {
@@ -890,19 +959,33 @@ private fun TodoList(
                     )
                 }
                 Column(Modifier.padding(bottom = 8.dp)) {
-                    shot.todos.sortedBy { it in shot.doneTodos }.forEach { item ->
+                    shot.todos.sortedWith(
+                        if (byDeadline) compareBy<String>({ it in shot.doneTodos }, { due(shot, it) ?: Long.MAX_VALUE })
+                        else compareBy<String> { it in shot.doneTodos },
+                    ).forEach { item ->
                         val done = item in shot.doneTodos
+                        val at = if (done) null else due(shot, item)
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { onTodo(shot, item, !done) }.padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(checked = done, onCheckedChange = { onTodo(shot, item, it) })
-                            Text(
-                                item,
-                                style = MaterialTheme.typography.bodyLarge,
-                                textDecoration = if (done) TextDecoration.LineThrough else null,
-                                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            )
+                            Column {
+                                Text(
+                                    item,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textDecoration = if (done) TextDecoration.LineThrough else null,
+                                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (at != null) {
+                                    val late = at < now
+                                    Text(
+                                        stringResource(if (late) R.string.todo_overdue else R.string.todo_due, whenText(at)),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -950,6 +1033,42 @@ private fun TodoList(
                                 Text(stringResource(R.string.todo_action_dismiss))
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Same date and time format as the viewer's reminder chip. */
+@Composable
+private fun whenText(at: Long): String = DateUtils.formatDateTime(
+    LocalContext.current, at,
+    DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_ALL,
+)
+
+/** Overdue (in error colours) then what is coming up, as small tappable cards. Not shown when there is nothing. */
+@Composable
+private fun TodayStrip(agenda: Agenda, onOpen: (Entry) -> Unit) {
+    if (agenda.overdue.isEmpty() && agenda.next.isEmpty()) return
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (agenda.overdue.map { it to true } + agenda.next.map { it to false }).forEach { (e, late) ->
+            Surface(
+                onClick = { onOpen(e) },
+                shape = MaterialTheme.shapes.large,
+                color = if (late) scheme.errorContainer else scheme.secondaryContainer,
+                contentColor = if (late) scheme.onErrorContainer else scheme.onSecondaryContainer,
+            ) {
+                Row(
+                    Modifier.widthIn(max = 240.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(if (e.kind == Kind.REMINDER) Icons.Rounded.Alarm else Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(e.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(whenText(e.at), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

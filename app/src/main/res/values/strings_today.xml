@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="todo_order_newest">Newest</string>
+    <string name="todo_order_deadline">By deadline</string>
+    <string name="todo_due">Due %1$s</string>
+    <string name="todo_overdue">Overdue, %1$s</string>
+    <string name="today_fallback_title">Memory</string>
+</resources>
