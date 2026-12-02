@@ -4,9 +4,13 @@ import android.content.Context
 import android.net.Uri
 import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.ocr.TextReader
+import com.openthinking.blankassistant.reminder.Reminders
+import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
+import com.openthinking.blankassistant.text.Intents
+import java.time.ZoneId
 import java.util.concurrent.Semaphore
 
 /**
@@ -65,9 +69,28 @@ object Processor {
             val opens = runCatching { context.contentResolver.openFileDescriptor(note, "r")?.use { true } }.getOrNull() == true
             // ponytail: audio that cannot be decoded is stored as silent so it is not retried on every
             // launch (and the model reloaded each time); the viewer has a Retry button.
-            if (!opens) null else runCatching { t.transcribe(context, note) }.getOrNull().orEmpty().also { meta.setTranscript(shot.baseName, it) }
+            if (!opens) null else runCatching { t.transcribe(context, note) }.getOrNull().orEmpty().also { transcript ->
+                meta.setTranscript(shot.baseName, transcript)
+                if (AppSettings.consumeVoiceMemo(context, shot.baseName) && transcript.isNotBlank()) {
+                    checkVoiceIntent(context, shot, transcript, meta)
+                }
+            }
         }
     }
+
+    private fun checkVoiceIntent(context: Context, shot: Shot, transcript: String, meta: MemoryMeta) {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val found = Intents.find(transcript, now, zone) ?: fallbackIntentFromModel(context, transcript, now, zone) ?: return
+        val at = found.at ?: return
+        if (found.kind == Intents.Kind.REMINDER && at > now && meta.reminderAt(shot.baseName) <= 0L) {
+            Reminders.askSet(context, shot.uri, shot.baseName, found.title, at)
+        }
+    }
+
+    /** Hook for the on-device LLM when rule-based [Intents.find] finds nothing. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun fallbackIntentFromModel(context: Context, transcript: String, now: Long, zone: ZoneId): Intents.Found? = null
 
     private fun <M : AutoCloseable> drain(
         lane: Semaphore,

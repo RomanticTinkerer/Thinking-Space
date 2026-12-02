@@ -16,6 +16,9 @@ object AppSettings {
     const val QUIET = "quiet"
     const val QUIET_START = "quiet_start"
     const val QUIET_END = "quiet_end"
+    const val POWER_VOICE = "power_voice"
+
+    private const val VOICE_INTENTS_PREFS = "voice_intents"
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
@@ -48,4 +51,21 @@ object AppSettings {
     /** Quiet hours start and end, in minutes after midnight (22:00 to 7:00 by default). */
     fun quietStart(context: Context): Int = prefs(context).getInt(QUIET_START, 22 * 60)
     fun quietEnd(context: Context): Int = prefs(context).getInt(QUIET_END, 7 * 60)
+
+    /** Holding power starts a voice note instead of taking a screenshot. Off by default. */
+    fun powerVoice(context: Context): Boolean = prefs(context).getBoolean(POWER_VOICE, false)
+    fun setPowerVoice(context: Context, voice: Boolean) = prefs(context).edit().putBoolean(POWER_VOICE, voice).apply()
+
+    /** Marks a voice note recorded via hold-power or MemoActivity so intent checks run once when transcribed. */
+    fun markVoiceMemo(context: Context, base: String) {
+        context.getSharedPreferences(VOICE_INTENTS_PREFS, Context.MODE_PRIVATE).edit().putBoolean(base, true).apply()
+    }
+
+    /** Returns true once for a voice note marked by [markVoiceMemo], then clears the mark. */
+    fun consumeVoiceMemo(context: Context, base: String): Boolean {
+        val sp = context.getSharedPreferences(VOICE_INTENTS_PREFS, Context.MODE_PRIVATE)
+        if (!sp.getBoolean(base, false)) return false
+        sp.edit().remove(base).apply()
+        return true
+    }
 }

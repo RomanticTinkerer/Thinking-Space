@@ -12,10 +12,16 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.util.Size
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import timber.log.Timber
 import com.openthinking.blankassistant.R
 import com.openthinking.blankassistant.ViewerActivity
@@ -32,10 +38,15 @@ import com.openthinking.blankassistant.widget.TodayWidget
  */
 object Reminders {
     private const val CHANNEL_ID = "alarms" // "reminders" was a quiet channel; sound can't be changed on an existing one
+    private const val SUGGEST_TAG = "suggest"
     private const val EXTRA_BASE = "base"
+    private const val EXTRA_AT = "at"
+    private const val EXTRA_TITLE = "title"
     const val ACTION_DONE = "com.openthinking.blankassistant.reminder.ACTION_DONE"
     const val ACTION_SNOOZE = "com.openthinking.blankassistant.reminder.ACTION_SNOOZE"
     private const val ACTION_SNOOZED = "com.openthinking.blankassistant.reminder.ACTION_SNOOZED"
+    const val ACTION_ACCEPT_SUGGESTION = "com.openthinking.blankassistant.reminder.ACTION_ACCEPT_SUGGESTION"
+    const val ACTION_DISMISS_SUGGESTION = "com.openthinking.blankassistant.reminder.ACTION_DISMISS_SUGGESTION"
 
     fun hoursFromNow(h: Int) = System.currentTimeMillis() + h * DateUtils.HOUR_IN_MILLIS
 
@@ -99,6 +110,7 @@ object Reminders {
     fun cancel(context: Context, image: Uri, base: String) {
         context.getSystemService(AlarmManager::class.java)?.cancel(alarmIntent(context, image, base))
         cancelSnoozed(context, image, base)
+        context.getSystemService(NotificationManager::class.java)?.cancel(SUGGEST_TAG, base.hashCode())
         val meta = MemoryMeta(context)
         meta.setReminderAt(base, 0L)
         meta.setRepeat(base, null, 0L) // so a later one-time reminder here doesn't inherit the old rule
@@ -171,8 +183,7 @@ object Reminders {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    internal fun notify(context: Context, image: Uri, base: String) {
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+    private fun ensureChannel(context: Context, nm: NotificationManager) {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, context.getString(R.string.notif_channel_reminders), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(
@@ -182,6 +193,76 @@ object Reminders {
                 enableVibration(true)
             },
         )
+    }
+
+    /** Asks the user before setting a reminder detected from a voice note transcript. */
+    internal fun askSet(context: Context, image: Uri, base: String, title: String, at: Long) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        ensureChannel(context, nm)
+        val open = PendingIntent.getActivity(
+            context,
+            base.hashCode() * 31 + 3,
+            Intent(context, ViewerActivity::class.java).setData(image),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val setIntent = PendingIntent.getBroadcast(
+            context,
+            base.hashCode() * 31 + 4,
+            Intent(context, ReminderReceiver::class.java)
+                .setAction(ACTION_ACCEPT_SUGGESTION)
+                .setData(image)
+                .putExtra(EXTRA_BASE, base)
+                .putExtra(EXTRA_AT, at)
+                .putExtra(EXTRA_TITLE, title),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val noIntent = PendingIntent.getBroadcast(
+            context,
+            base.hashCode() * 31 + 5,
+            Intent(context, ReminderReceiver::class.java)
+                .setAction(ACTION_DISMISS_SUGGESTION)
+                .setData(image)
+                .putExtra(EXTRA_BASE, base),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val setAction = Notification.Action.Builder(null, context.getString(R.string.action_set_reminder), setIntent).build()
+        val noAction = Notification.Action.Builder(null, context.getString(R.string.action_no), noIntent).build()
+        val publicVersion = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle(context.getString(R.string.notif_suggest_title))
+            .setContentText(context.getString(R.string.notif_reminder_public))
+            .build()
+        val body = "$title, ${formatSuggestTime(context, at)}"
+        val notification = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle(context.getString(R.string.notif_suggest_title))
+            .setContentText(body)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .addAction(setAction)
+            .addAction(noAction)
+            .build()
+        runCatching { nm.notify(SUGGEST_TAG, base.hashCode(), notification) }
+    }
+
+    private fun formatSuggestTime(context: Context, at: Long): String {
+        val time = DateFormat.getTimeFormat(context).format(Date(at))
+        if (DateUtils.isToday(at)) return time
+        val zone = ZoneId.systemDefault()
+        val date = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        val day = if (date == LocalDate.now(zone).plusDays(1)) {
+            "tomorrow"
+        } else {
+            date.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault()))
+        }
+        return "$day $time"
+    }
+
+    internal fun notify(context: Context, image: Uri, base: String) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        ensureChannel(context, nm)
         val open = PendingIntent.getActivity(
             context,
             base.hashCode(),
@@ -291,6 +372,24 @@ object Reminders {
                     context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
                 }
                 ACTION_SNOOZED -> notify(context, image, base)
+                ACTION_ACCEPT_SUGGESTION -> {
+                    val at = intent.getLongExtra(EXTRA_AT, 0L)
+                    val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+                    if (at > 0L) {
+                        val targetUri = CaptureStore.vaultFiles(context)[base]?.firstOrNull()?.let {
+                            CaptureStore.vaultShotUri(context, it)
+                        } ?: image
+                        schedule(context, targetUri, base, at)
+                        if (title.isNotBlank()) {
+                            val meta = MemoryMeta(context)
+                            if (meta.caption(base).isBlank()) meta.setCaption(base, title)
+                        }
+                    }
+                    context.getSystemService(NotificationManager::class.java)?.cancel(SUGGEST_TAG, base.hashCode())
+                }
+                ACTION_DISMISS_SUGGESTION -> {
+                    context.getSystemService(NotificationManager::class.java)?.cancel(SUGGEST_TAG, base.hashCode())
+                }
                 else -> fire(context, image, base)
             }
         }

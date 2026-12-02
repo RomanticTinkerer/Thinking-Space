@@ -44,10 +44,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.audio.RecordingService
 import com.openthinking.blankassistant.audio.VoiceNoteRecorder
+import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.CaptureStore
+import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.ui.OtsTheme
+import com.openthinking.blankassistant.work.ProcessJob
 import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -89,8 +93,10 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
                 finish()
             }
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
-        else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        if (intent.getBooleanExtra(EXTRA_AUTOSTART, true)) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
+            else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     private fun begin() {
@@ -123,6 +129,14 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
             val target = noteFor
             val saved = if (target != null) CaptureStore.saveVoiceNote(this, file, target) else CaptureStore.saveMemo(this, file, durationMs)
             file.delete()
+            if (saved != null && Transcriber.enabled(this)) {
+                val base = target ?: CaptureStore.displayName(this, saved)?.let(CaptureStore::baseOf)
+                if (base != null) {
+                    if (target != null) MemoryMeta(this).clearTranscript(base)
+                    AppSettings.markVoiceMemo(this, base)
+                }
+                ProcessJob.schedule(this)
+            }
             runOnUiThread {
                 Toast.makeText(this, if (saved != null) if (noteFor != null) R.string.msg_voice_note_added else R.string.msg_memo_saved else R.string.msg_save_failed, Toast.LENGTH_SHORT).show()
                 finish()
@@ -143,6 +157,7 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
 
     companion object {
         const val EXTRA_NOTE_FOR = "note_for"
+        const val EXTRA_AUTOSTART = "autostart"
         private const val BARS = 36
         private const val MAX_AMPLITUDE = 32767f
     }

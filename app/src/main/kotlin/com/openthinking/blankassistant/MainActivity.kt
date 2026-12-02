@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.openthinking.blankassistant.asr.Transcriber
@@ -359,6 +360,7 @@ private fun SettingsScreen(
     var quietStart by remember { mutableStateOf(AppSettings.quietStart(context)) }
     var quietEnd by remember { mutableStateOf(AppSettings.quietEnd(context)) }
     var pickQuiet by remember { mutableStateOf<String?>(null) } // the pref key being picked
+    var powerVoice by remember { mutableStateOf(AppSettings.powerVoice(context)) }
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
@@ -419,9 +421,25 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.AutoAwesome, "Default assistant",
-                            if (isDefault) "On. Hold the power button to capture the screen." else "Off. Tap to choose Thinking Space.",
+                            if (isDefault) {
+                                if (powerVoice) "On. Hold the power button to record a voice note."
+                                else "On. Hold the power button to capture the screen."
+                            } else {
+                                "Off. Tap to choose Thinking Space."
+                            },
                             onClick = onDefaultAssistant,
                         )
+                    },
+                    {
+                        ChoiceRow(
+                            "When you hold power",
+                            listOf(false to "Take a screenshot", true to "Record a voice note"),
+                            powerVoice,
+                        ) {
+                            powerVoice = it
+                            AppSettings.setPowerVoice(context, it)
+                            if (it && !hasMic) onMic()
+                        }
                     },
                     {
                         SettingRow(
@@ -761,22 +779,30 @@ private fun PasswordDialog(
 }
 
 @Composable
-private fun ThemeModeRow(mode: DesignConfig.ThemeMode, onChange: (DesignConfig.ThemeMode) -> Unit) {
-    val modes = DesignConfig.ThemeMode.entries
+private fun ThemeModeRow(mode: DesignConfig.ThemeMode, onChange: (DesignConfig.ThemeMode) -> Unit) =
+    ChoiceRow("Theme", DesignConfig.ThemeMode.entries.map { it to it.label }, mode, onChange)
+
+@Composable
+private fun <T> ChoiceRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onChange: (T) -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Theme", style = MaterialTheme.typography.titleMediumEmphasized)
+        Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-            modes.forEachIndexed { i, m ->
+            options.forEachIndexed { i, (value, label) ->
                 ToggleButton(
-                    checked = mode == m,
-                    onCheckedChange = { onChange(m) },
+                    checked = selected == value,
+                    onCheckedChange = { onChange(value) },
                     modifier = Modifier.weight(1f),
                     shapes = when (i) {
                         0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                         else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                     },
-                ) { Text(m.label) }
+                ) { Text(label, textAlign = TextAlign.Center) }
             }
         }
     }

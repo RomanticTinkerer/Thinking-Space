@@ -109,6 +109,7 @@ class AssistSession(sessionContext: Context) :
     private var sourceApp: String? = null // package of the app the screenshot was taken in
     private var textAction: TextAction? = null // the chip tapped: opened once the screenshot is saved
     private var edited = false // back from the editor: the screenshot is already saved
+    private var voiceMode = false // hold power configured to record a voice note directly
     private var move: Move? = null // "pickup moved to 4:30" matched to an older memory's reminder, moved only on a tap
 
     override fun onCreateContentView(): View = overlay
@@ -134,14 +135,24 @@ class AssistSession(sessionContext: Context) :
         }
 
         resetState()
-        overlay.prepare()
         @Suppress("DEPRECATION")
         val editedUri = args?.getParcelable<Uri>(EXTRA_EDITED)
         if (editedUri != null) {
+            overlay.prepare()
             screenshotTimeout?.cancel()
             reopen(editedUri)
             return
         }
+        if (AppSettings.powerVoice(context)) {
+            voiceMode = true
+            startActivityFromSession(
+                Intent(context, MemoActivity::class.java)
+                    .putExtra(MemoActivity.EXTRA_AUTOSTART, true),
+            )
+            finish()
+            return
+        }
+        overlay.prepare()
         if (showFlags and SHOW_WITH_SCREENSHOT == 0) {
             // The system will not send a screenshot; don't wait for one.
             overlay.showUnavailable()
@@ -159,7 +170,7 @@ class AssistSession(sessionContext: Context) :
 
     /** Null when "Use screenshot" is off, or the foreground window is FLAG_SECURE. */
     override fun onHandleScreenshot(screenshot: Bitmap?) {
-        if (edited) return // showing the edited screenshot, not a new capture
+        if (edited || voiceMode) return // showing the edited screenshot or jumping straight to a voice note
         if (screenshot == null) {
             overlay.showUnavailable()
             return
@@ -583,6 +594,7 @@ class AssistSession(sessionContext: Context) :
         sourceApp = null
         pinned = false
         edited = false
+        voiceMode = false
         textAction = null
         move = null
     }

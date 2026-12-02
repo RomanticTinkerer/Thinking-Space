@@ -3,4 +3,7 @@
     <string name="action_done">Done</string>
     <string name="action_snooze_1h">Snooze 1 hour</string>
     <string name="notif_reminder_public">1 reminder</string>
+    <string name="notif_suggest_title">Set a reminder?</string>
+    <string name="action_set_reminder">Set reminder</string>
+    <string name="action_no">No</string>
 </resources>
