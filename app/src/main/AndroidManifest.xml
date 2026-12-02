@@ -153,6 +153,18 @@
 
         <receiver android:name=".reminder.Reminders$ReminderReceiver" android:exported="false" />
         <receiver android:name=".reminder.Digest$DigestReceiver" android:exported="false" />
+        <!-- Home screen widget: what is due today plus quick capture buttons. -->
+        <receiver
+            android:name=".widget.TodayWidget"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
         <receiver
             android:name=".reminder.Reminders$BootReceiver"
             android:exported="false">

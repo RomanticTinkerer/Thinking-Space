@@ -169,6 +169,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.SuggestionChip
 import com.openthinking.blankassistant.ui.OtsTheme
+import com.openthinking.blankassistant.widget.TodayWidget
 import kotlinx.coroutines.delay
 import timber.log.Timber
 import java.util.concurrent.Executors
@@ -248,6 +249,7 @@ class ViewerActivity : ComponentActivity() {
                     doneTodos = doneTodos,
                     onTodo = { item, done ->
                         if (base.isNotEmpty()) meta.setTodoDone(base, item, done)
+                        TodayWidget.refresh(this@ViewerActivity)
                         doneTodos = if (done) doneTodos + item else doneTodos - item
                     },
                     keptTodos = keptTodos,
@@ -401,6 +403,7 @@ class ViewerActivity : ComponentActivity() {
             val inVault = CaptureStore.vaultShots(this).find { it.baseName == name }?.uri
             val moved = (inVault != null) != out
             // CaptureStore moves a pending reminder onto the new Uri itself.
+            TodayWidget.refresh(this) // a vaulted memory must leave the home screen
             runOnUiThread {
                 moving = false
                 if (why != null) {
@@ -551,6 +554,7 @@ class ViewerActivity : ComponentActivity() {
         io.execute {
             meta.setHandled(name, at)
             if (dropAlarm) Reminders.cancel(this, uri, name)
+            TodayWidget.refresh(this)
         }
     }
 

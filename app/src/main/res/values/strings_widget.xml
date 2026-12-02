@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">Today</string>
+    <string name="widget_description">What is due today, plus quick buttons for a note, a voice memo or a photo.</string>
+    <string name="widget_empty">Nothing due today</string>
+    <string name="widget_memo">Memo</string>
+</resources>

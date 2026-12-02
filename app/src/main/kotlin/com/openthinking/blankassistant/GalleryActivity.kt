@@ -175,6 +175,7 @@ import com.openthinking.blankassistant.today.Agendas
 import com.openthinking.blankassistant.today.Entry
 import com.openthinking.blankassistant.today.Kind
 import com.openthinking.blankassistant.ui.appPrefs
+import com.openthinking.blankassistant.widget.TodayWidget
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
@@ -282,6 +283,7 @@ class GalleryActivity : ComponentActivity() {
                     onSetup = { startActivity(Intent(this, MainActivity::class.java)) },
                     onTodo = { shot, item, done ->
                         MemoryMeta(this).setTodoDone(shot.baseName, item, done)
+                        TodayWidget.refresh(this)
                         shots = shots?.map {
                             if (it.baseName == shot.baseName) it.copy(doneTodos = if (done) it.doneTodos + item else it.doneTodos - item) else it
                         }
@@ -358,6 +360,7 @@ class GalleryActivity : ComponentActivity() {
                 meta.forget(it.baseName)
                 CaptureStore.delete(this, it.uri)
             }
+            TodayWidget.refresh(this)
             reload()
         }
     }
@@ -507,7 +510,7 @@ class GalleryActivity : ComponentActivity() {
     }
 }
 
-private const val EXTRA_NEW_NOTE = "new_note"
+internal const val EXTRA_NEW_NOTE = "new_note"
 private const val PREF_TODO_BY_DEADLINE = "todo_by_deadline"
 private const val VAULT = "vault"
 

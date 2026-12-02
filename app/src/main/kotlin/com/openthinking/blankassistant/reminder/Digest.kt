@@ -63,12 +63,15 @@ object Digest {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** Same rules as the gallery's Today strip: open reminders and due to-dos, cut to what is overdue or due before midnight. */
-    private fun today(context: Context): List<Entry> {
+    /**
+     * Same rules as the gallery's Today strip: open reminders and due to-dos, cut to what is overdue or due before midnight.
+     * Overdue first. Only memories in [shots] count, so vaulted ones (left out of listShots) never show.
+     */
+    internal fun today(context: Context, shots: List<CaptureStore.Shot> = CaptureStore.listShots(context)): List<Entry> {
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
         val rows = MemoryMeta(context).all()
-        val live = CaptureStore.listShots(context).map { it.baseName }.toSet() // skip leftovers of deleted screenshots
+        val live = shots.map { it.baseName }.toSet() // skip leftovers of deleted screenshots
         val fallback = context.getString(R.string.today_fallback_title)
         val reminders = ArrayList<Entry>()
         val todos = ArrayList<Entry>()

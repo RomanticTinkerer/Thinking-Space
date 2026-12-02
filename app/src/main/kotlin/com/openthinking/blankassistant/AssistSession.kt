@@ -42,6 +42,7 @@ import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.text.TextAction
 import com.openthinking.blankassistant.text.TextActions
+import com.openthinking.blankassistant.widget.TodayWidget
 import com.openthinking.blankassistant.ui.CaptureOverlayView
 import com.openthinking.blankassistant.ui.CaptureOverlayView.NoteState
 import com.openthinking.blankassistant.ui.CaptureOverlayView.TextState
@@ -274,6 +275,7 @@ class AssistSession(sessionContext: Context) :
                 Reminders.cancel(context, uri, base)
                 MemoryMeta(context).forget(base)
                 CaptureStore.delete(context, uri)
+                TodayWidget.refresh(context) // after the file is gone, so the widget can't link to it
             }
             finish()
         }

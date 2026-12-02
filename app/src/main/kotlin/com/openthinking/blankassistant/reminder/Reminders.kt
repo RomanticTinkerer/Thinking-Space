@@ -24,6 +24,7 @@ import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.text.Titles
+import com.openthinking.blankassistant.widget.TodayWidget
 
 /**
  * "Remind me about this screenshot": one alarm per screenshot, set like a clock alarm (exact, shown in the
@@ -64,6 +65,7 @@ object Reminders {
     fun schedule(context: Context, image: Uri, base: String, at: Long) {
         setAlarm(context, image, base, at, alarmIntent(context, image, base))
         MemoryMeta(context).setReminderAt(base, at)
+        TodayWidget.refresh(context)
     }
 
     private fun setAlarm(context: Context, image: Uri, base: String, at: Long, pi: PendingIntent) {
@@ -100,6 +102,7 @@ object Reminders {
         val meta = MemoryMeta(context)
         meta.setReminderAt(base, 0L)
         meta.setRepeat(base, null, 0L) // so a later one-time reminder here doesn't inherit the old rule
+        TodayWidget.refresh(context)
     }
 
     @Synchronized
@@ -262,6 +265,7 @@ object Reminders {
             Thread {
                 try {
                     handle(context, intent, image, base)
+                    TodayWidget.refresh(context) // fired, done or snoozed
                 } finally {
                     pending.finish()
                 }
@@ -299,6 +303,7 @@ object Reminders {
                 try {
                     Digest.arm(context)
                     rearm(context)
+                    TodayWidget.refresh(context) // also covers a clock or time zone change
                 } finally {
                     pending.finish()
                 }

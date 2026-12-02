@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import com.openthinking.blankassistant.asr.Transcriber
+import com.openthinking.blankassistant.widget.TodayWidget
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
 import timber.log.Timber
@@ -34,6 +35,7 @@ class ProcessJob : JobService() {
                 val heard = !Transcriber.enabled(this) ||
                     Processor.transcribe(this, shots.filter { rows[it.baseName]?.transcript == null }, wait = false, stop = stop::get)
                 finished = read && heard
+                TodayWidget.refresh(this) // new text can give an entry its title or a due date
             } catch (e: Throwable) {
                 Timber.e(e, "Background processing failed")
                 finished = true // ponytail: no retry loop on a crash; the gallery picks it up when opened
