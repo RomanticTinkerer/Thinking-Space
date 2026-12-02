@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_tab">Vault</string>
+    <string name="vault_unlock_title">Open the vault</string>
+    <string name="vault_empty">Nothing in the vault yet. Open a memory and tap the lock to move it here.</string>
+    <string name="vault_move_in">Move to vault</string>
+    <string name="vault_move_out">Move out of vault</string>
+    <string name="vault_moved_in">Moved to the vault</string>
+    <string name="vault_moved_out">Moved out of the vault</string>
+    <string name="vault_warn_title">Before you use the vault</string>
+    <string name="vault_warn_text">Vault items live only inside this app, not in your phone\'s gallery. Uninstalling the app deletes them. They are kept in encrypted backups, so make a backup now and then.</string>
+    <string name="vault_warn_ok">Move to vault</string>
+    <string name="vault_warn_cancel">Cancel</string>
+</resources>

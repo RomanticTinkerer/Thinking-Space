@@ -19,6 +19,11 @@ import androidx.compose.animation.togetherWith
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.view.WindowManager
+import com.openthinking.blankassistant.storage.AppSettings
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.widget.Toast
@@ -190,6 +195,10 @@ class ViewerActivity : ComponentActivity() {
     private var remindAt by mutableLongStateOf(0L)
     private var repeat by mutableStateOf<Rule?>(null)
     private var handledAt by mutableLongStateOf(0L)
+    private var vaulted = false // set once in onCreate; a move finishes this screen, so it never changes
+    private var unlocking = false
+    private var moving by mutableStateOf(false)
+    private var vaultWarning by mutableStateOf(false)
 
     // A new reminder, or the next repeat firing, clears the handled time, so any handled time means done.
     private val done get() = handledAt > 0L
@@ -207,13 +216,20 @@ class ViewerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         uri = intent.data ?: return finish()
+        vaulted = uri.isVault(this)
+        // No screenshots and a blank Recents card for a vaulted memory. Dialogs and sheets inherit this.
+        if (vaulted) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         player = NotePlayer(this)
         meta = MemoryMeta(this)
         enableEdgeToEdge()
         setContent {
             OtsTheme {
+                if (vaulted && !vaultUnlocked) return@OtsTheme // nothing shows until the vault is unlocked
                 ViewerScreen(
                     base = base,
+                    vaulted = vaulted,
+                    moving = moving,
+                    onVault = ::onVault,
                     image = image,
                     hasNote = note != null,
                     onOpenPdf = pdf?.let { { openPdf(it) } },
@@ -272,7 +288,10 @@ class ViewerActivity : ComponentActivity() {
                         pinned = !pinned
                         if (base.isNotEmpty()) meta.setPinned(base, pinned)
                     },
-                    onRecordNote = { if (base.isNotEmpty()) startActivity(Intent(this, MemoActivity::class.java).putExtra(MemoActivity.EXTRA_NOTE_FOR, base)) },
+                    // A new note is saved to the public Recordings folder, so a vaulted memory gets none.
+                    onRecordNote = if (vaulted) null else {
+                        { if (base.isNotEmpty()) startActivity(Intent(this, MemoActivity::class.java).putExtra(MemoActivity.EXTRA_NOTE_FOR, base)) }
+                    },
                     onDeleteNote = ::deleteNote,
                     onShare = ::share,
                     onRemind = ::remind,
@@ -289,18 +308,49 @@ class ViewerActivity : ComponentActivity() {
                         finish()
                     },
                 )
+                if (vaultWarning) {
+                    AlertDialog(
+                        onDismissRequest = { vaultWarning = false },
+                        title = { Text(stringResource(R.string.vault_warn_title)) },
+                        text = { Text(stringResource(R.string.vault_warn_text)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                vaultWarning = false
+                                AppSettings.prefs(this).edit().putBoolean(PREF_VAULT_WARNED, true).apply()
+                                moveVault()
+                            }) { Text(stringResource(R.string.vault_warn_ok)) }
+                        },
+                        dismissButton = { TextButton(onClick = { vaultWarning = false }) { Text(stringResource(R.string.vault_warn_cancel)) } },
+                    )
+                }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vaultScreenStarted()
     }
 
     // Reload on every resume: the editor overwrites the file in place.
     override fun onResume() {
         super.onResume()
+        // Opened from a reminder, or back after the app was in the background: ask again. No means leave.
+        if (vaulted && !vaultUnlocked && !unlocking) {
+            unlocking = true
+            unlockVault(this) { ok ->
+                unlocking = false
+                if (!ok) finish()
+            }
+        }
         io.execute {
+            // A vaulted memory's note and PDF sit next to it in the vault, not in MediaStore.
+            val shot = if (vaulted) CaptureStore.vaultShots(this).find { it.uri == uri } else null
+            if (vaulted && shot == null) return@execute runOnUiThread(::finish) // moved out or deleted meanwhile
             val bitmap = decode()
-            val found = CaptureStore.findNote(this, uri)
-            val name = CaptureStore.displayName(this, uri)?.let(CaptureStore::baseOf).orEmpty()
-            val paper = name.takeIf { it.isNotEmpty() }?.let { CaptureStore.findPdf(this, it) }
+            val found = if (shot != null) shot.noteUri else CaptureStore.findNote(this, uri)
+            val name = shot?.baseName ?: CaptureStore.displayName(this, uri)?.let(CaptureStore::baseOf).orEmpty()
+            val paper = if (shot != null) shot.pdfUri else name.takeIf { it.isNotEmpty() }?.let { CaptureStore.findPdf(this, it) }
             val handled = meta.handledAt(name)
             val rule = meta.repeat(name)
             val tagList = meta.tags(name)
@@ -330,7 +380,47 @@ class ViewerActivity : ComponentActivity() {
 
     override fun onStop() {
         player.pause()
+        vaultScreenStopped(this)
         super.onStop()
+    }
+
+    /** Moves this memory into the vault, or back out. The very first move in explains the vault first. */
+    private fun onVault() {
+        if (!vaulted && !AppSettings.prefs(this).getBoolean(PREF_VAULT_WARNED, false)) vaultWarning = true else moveVault()
+    }
+
+    /** Runs the move on [io]. Says why on failure; on success this screen closes, since the memory's Uri changed. */
+    private fun moveVault() {
+        if (base.isEmpty() || moving) return
+        moving = true
+        val name = base
+        val old = uri
+        val out = vaulted
+        io.execute {
+            val why = if (out) CaptureStore.fromVault(this, name) else CaptureStore.toVault(this, name)
+            // Where the image is now says whether it moved: toVault can report a stuck public file after a good move.
+            val inVault = CaptureStore.vaultShots(this).find { it.baseName == name }?.uri
+            val moved = (inVault != null) != out
+            val now = if (out) CaptureStore.existingImages(this)[name]?.first else inVault
+            // The alarm carries the old Uri, so book it again on the new one or its notification would open nothing.
+            val at = meta.reminderAt(name)
+            if (moved && now != null && at > 0L) {
+                val rule = meta.repeat(name)
+                val from = meta.repeatFrom(name) ?: at
+                Reminders.cancel(this, old, name)
+                Reminders.schedule(this, now, name, at)
+                meta.setRepeat(name, rule, from)
+            }
+            runOnUiThread {
+                moving = false
+                if (why != null) {
+                    Toast.makeText(this, why, Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, if (out) R.string.vault_moved_out else R.string.vault_moved_in, Toast.LENGTH_SHORT).show()
+                }
+                if (moved) finish()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -483,15 +573,22 @@ class ViewerActivity : ComponentActivity() {
     }.onFailure { Timber.e(it, "Could not decode $uri") }.getOrNull()
 
     private companion object {
+        const val PREF_VAULT_WARNED = "vault_warned"
         const val MAX_DIMENSION = 2048
         const val EDITOR_ACTIVITY = "com.openthinking.blankassistant.editor.EditorActivity"
     }
 }
 
+/** True for a vaulted memory's Uri: those come from the app's own FileProvider, public ones from MediaStore. */
+internal fun Uri.isVault(context: Context) = authority == "${context.packageName}.files"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ViewerScreen(
     base: String,
+    vaulted: Boolean,
+    moving: Boolean,
+    onVault: () -> Unit,
     image: ImageBitmap?,
     hasNote: Boolean,
     onOpenPdf: (() -> Unit)?,
@@ -520,7 +617,7 @@ private fun ViewerScreen(
     onBack: () -> Unit,
     onCaption: (String) -> Unit,
     onPin: () -> Unit,
-    onRecordNote: () -> Unit,
+    onRecordNote: (() -> Unit)?,
     onDeleteNote: () -> Unit,
     onShare: () -> Unit,
     onRemind: (Long, Rule?) -> Unit,
@@ -562,6 +659,15 @@ private fun ViewerScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (base.isNotEmpty()) {
+                        TextButton(onClick = onVault, enabled = !moving) {
+                            Icon(if (vaulted) Icons.Rounded.LockOpen else Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(if (vaulted) R.string.vault_move_out else R.string.vault_move_in))
+                        }
                     }
                 },
             )
@@ -758,7 +864,7 @@ private fun ViewerScreen(
                         }
                     }
                 }
-                if (hasNote) NoteCard(player) { confirmDeleteNote = true } else FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {
+                if (hasNote) NoteCard(player) { confirmDeleteNote = true } else if (onRecordNote != null) FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Add a voice note")

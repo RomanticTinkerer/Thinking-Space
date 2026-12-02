@@ -19,6 +19,7 @@ import java.util.Calendar
 import timber.log.Timber
 import com.openthinking.blankassistant.R
 import com.openthinking.blankassistant.ViewerActivity
+import com.openthinking.blankassistant.isVault
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.MemoryMeta
@@ -215,13 +216,16 @@ object Reminders {
             snoozeIntent,
         ).build()
 
+        // A vaulted memory shows nothing of itself: no picture, no caption. The base check also covers an alarm
+        // booked before the memory moved, whose Uri still points at the old public file.
+        val vaulted = image.isVault(context) || base in CaptureStore.vaultFiles(context)
         val meta = MemoryMeta(context)
-        val caption = meta.caption(base).trim()
-        val title = Titles.of(caption, meta.ocr(base)) ?: context.getString(R.string.notif_reminder)
+        val caption = if (vaulted) "" else meta.caption(base).trim()
+        val title = (if (vaulted) null else Titles.of(caption, meta.ocr(base))) ?: context.getString(R.string.notif_reminder)
         // The full caption when the title had to cut it, otherwise the plain line.
         val text = caption.takeIf { it.isNotEmpty() && it != title } ?: context.getString(R.string.notif_reminder_body)
 
-        val thumbnail = runCatching {
+        val thumbnail = if (vaulted) null else runCatching {
             context.contentResolver.loadThumbnail(image, Size(512, 512), null)
         }.getOrNull()
 

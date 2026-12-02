@@ -2,8 +2,13 @@
 
 package com.openthinking.blankassistant
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import android.view.WindowManager
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -69,6 +74,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
@@ -197,6 +203,7 @@ class GalleryActivity : ComponentActivity() {
     private val asrIo = Executors.newSingleThreadExecutor() // speech to text is slow and heavy; its own lane
     private val transcribing = AtomicBoolean(false)
     private var shots by mutableStateOf<List<Shot>?>(null)
+    private var vault by mutableStateOf(emptyList<Shot>()) // loaded always, shown only while unlocked
     private var tags by mutableStateOf(emptyMap<String, List<Tag>>()) // memory base name -> its tags
     private var isDefault by mutableStateOf(true)
     private var unscanned by mutableIntStateOf(0)
@@ -226,6 +233,10 @@ class GalleryActivity : ComponentActivity() {
             OtsTheme {
                 GalleryScreen(
                     shots = shots,
+                    vault = vault,
+                    vaultOpen = vaultUnlocked,
+                    onUnlockVault = { then -> unlockVault(this) { if (it) then() } },
+                    onSecure = ::secure,
                     tags = tags,
                     unscanned = unscanned,
                     untranscribed = untranscribed,
@@ -312,9 +323,15 @@ class GalleryActivity : ComponentActivity() {
         io.execute(::reload) // picks up a delete the viewer handed back (see reload)
     }
 
+    override fun onStart() {
+        super.onStart()
+        vaultScreenStarted()
+    }
+
     // A pending delete runs when the screen goes away, so nothing is left half done.
     override fun onStop() {
         commitDelete()
+        vaultScreenStopped(this)
         super.onStop()
     }
 
@@ -325,6 +342,7 @@ class GalleryActivity : ComponentActivity() {
         pendingDelete = chosen
         val gone = chosen.map { it.uri }.toSet()
         shots = shots?.filter { it.uri !in gone }
+        vault = vault.filter { it.uri !in gone }
         deleteTick++
     }
 
@@ -385,34 +403,36 @@ class GalleryActivity : ComponentActivity() {
             runCatching { packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString() }
                 .getOrDefault(pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() })
         }
-        val list = CaptureStore.listShots(this) // newest first; pinned ones get their own tab, they do not jump to the top
-            .map {
-                val m = rows[it.baseName] ?: MemoryRow(it.baseName)
-                val app = m.app.orEmpty()
-                it.copy(
-                    caption = m.caption.orEmpty(),
-                    pinned = m.pinned,
-                    ocrText = m.ocr.orEmpty(),
-                    transcript = m.transcript.orEmpty(),
-                    app = app,
-                    appLabel = if (app.isEmpty()) "" else label(app),
-                    doneTodos = m.done,
-                    keptTodos = m.kept,
-                    dismissedTodos = m.dismissed,
-                    remindAt = m.remindAt,
-                    handledAt = m.handledAt,
-                ).withTodos()
-            }
+        fun Shot.withMeta(): Shot {
+            val m = rows[baseName] ?: MemoryRow(baseName)
+            val app = m.app.orEmpty()
+            return copy(
+                caption = m.caption.orEmpty(),
+                pinned = m.pinned,
+                ocrText = m.ocr.orEmpty(),
+                transcript = m.transcript.orEmpty(),
+                app = app,
+                appLabel = if (app.isEmpty()) "" else label(app),
+                doneTodos = m.done,
+                keptTodos = m.kept,
+                dismissedTodos = m.dismissed,
+                remindAt = m.remindAt,
+                handledAt = m.handledAt,
+            ).withTodos()
+        }
+        val list = CaptureStore.listShots(this).map { it.withMeta() } // newest first; pinned ones get their own tab, they do not jump to the top
+        val vaultList = CaptureStore.vaultShots(this).map { it.withMeta() }
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
             val hidden = pendingDelete.map { it.uri }.toSet()
             shots = list.filter { it.uri !in hidden }
+            vault = vaultList.filter { it.uri !in hidden }
             tags = rows.mapValues { it.value.tags.toList() }
             // The viewer's Delete hands its memory back through deleteHandoff (in this process, never the intent:
             // this screen is exported, so an intent could come from any app). Read here so a recreate can't lose it.
             deleteHandoff?.let { wanted ->
                 deleteHandoff = null
-                list.firstOrNull { it.uri == wanted }?.let { stageDelete(listOf(it)) }
+                (list + vaultList).firstOrNull { it.uri == wanted }?.let { stageDelete(listOf(it)) }
             }
         }
         scanText(list)
@@ -476,6 +496,11 @@ class GalleryActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    /** No screenshots and a blank Recents card while vault items are on screen. */
+    private fun secure(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
     private suspend fun loadThumb(uri: Uri): ImageBitmap? = thumbs.get(uri) ?: withContext(Dispatchers.IO) {
         runCatching { contentResolver.loadThumbnail(uri, Size(540, 720), null).asImageBitmap() }
             .getOrNull()?.also { thumbs.put(uri, it) }
@@ -484,6 +509,48 @@ class GalleryActivity : ComponentActivity() {
 
 private const val EXTRA_NEW_NOTE = "new_note"
 private const val PREF_TODO_BY_DEADLINE = "todo_by_deadline"
+private const val VAULT = "vault"
+
+/** True from a vault unlock until the app leaves the screen. The gallery and the viewer both read it. */
+internal var vaultUnlocked by mutableStateOf(false)
+
+private var vaultScreens = 0 // gallery and viewer screens started; 0 means the app is in the background
+
+internal fun vaultScreenStarted() {
+    vaultScreens++
+}
+
+/** Locks the vault once no gallery or viewer screen is visible. A rotation does not count. */
+internal fun vaultScreenStopped(activity: Activity) {
+    if (--vaultScreens <= 0 && !activity.isChangingConfigurations) {
+        vaultScreens = 0
+        vaultUnlocked = false
+    }
+}
+
+/** Asks for a fingerprint, face or the screen lock. A phone with only a PIN works too. Reports whether it worked. */
+internal fun unlockVault(activity: Activity, done: (Boolean) -> Unit) {
+    if (vaultUnlocked) return done(true)
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            vaultUnlocked = true
+            done(true)
+        }
+
+        override fun onAuthenticationError(code: Int, message: CharSequence) {
+            // Cancelling needs no message; anything else (no screen lock set, too many tries) says why.
+            if (code != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && code != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+            }
+            done(false)
+        }
+    }
+    BiometricPrompt.Builder(activity)
+        .setTitle(activity.getString(R.string.vault_unlock_title))
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        .build()
+        .authenticate(CancellationSignal(), activity.mainExecutor, callback)
+}
 
 /** Set by the viewer's Delete just before it opens the gallery, which then deletes it with Undo. */
 internal var deleteHandoff: Uri? = null
@@ -505,7 +572,10 @@ private fun Shot.withTodos(): Shot {
 /** The two parts of the home screen, switched by the dock at the bottom. */
 private enum class Section { Memories, Todos }
 
-/** One tab: All, Pinned, PDFs (if any exist), Voice notes, and (if switched on) one per app the screenshots were taken in. */
+/**
+ * One tab: All, Pinned, PDFs (if any exist), Voice notes, one per tagged person, (if switched on) one per app the
+ * screenshots were taken in, and Vault, always last and always there.
+ */
 private class Tab(val key: String, val label: String, val icon: ImageVector)
 
 /** Six ways to lay the memories out. */
@@ -521,6 +591,10 @@ private enum class GalleryLayout(val label: String, val icon: ImageVector) {
 @Composable
 private fun GalleryScreen(
     shots: List<Shot>?,
+    vault: List<Shot>,
+    vaultOpen: Boolean,
+    onUnlockVault: (then: () -> Unit) -> Unit,
+    onSecure: (Boolean) -> Unit,
     tags: Map<String, List<Tag>>,
     unscanned: Int,
     untranscribed: Int,
@@ -622,7 +696,8 @@ private fun GalleryScreen(
         onTodoState(shot, item, state)
         offerUndo(if (state == MemoryMeta.STATE_KEPT) addedMsg else hiddenMsg) { onTodoState(shot, item, null) }
     }
-    val tabs = remember(shots, groupByApp, tags) {
+    val vaultLabel = stringResource(R.string.vault_tab)
+    val tabs = remember(shots, groupByApp, tags, vaultLabel) {
         buildList {
             add(Tab("all", "All", Icons.Rounded.PhotoLibrary))
             add(Tab("pinned", "Pinned", Icons.Rounded.Star))
@@ -638,15 +713,19 @@ private fun GalleryScreen(
                     .sortedByDescending { it.value.size }
                     .forEach { add(Tab("app:${it.key}", it.value.first().appLabel, Icons.Rounded.Apps)) }
             }
+            add(Tab(VAULT, vaultLabel, Icons.Rounded.Lock))
         }
     }
-    val tab = tabs.firstOrNull { it.key == tabKey } ?: tabs.first() // a tab that is gone falls back to All
+    // A tab that is gone falls back to All, and so does the vault once it locks.
+    val tab = tabs.firstOrNull { it.key == tabKey && (it.key != VAULT || vaultOpen) } ?: tabs.first()
+    val inVault = tab.key == VAULT
+    LaunchedEffect(inVault && section == Section.Memories) { onSecure(inVault && section == Section.Memories) }
     val selecting = selected.isNotEmpty()
-    val chosen = shots.orEmpty().filter { it.uri in selected }
+    val chosen = (shots.orEmpty() + vault).filter { it.uri in selected }
     BackHandler(enabled = selecting) { selected = emptySet() }
 
-    val visible = shots.orEmpty().filter {
-        (tab.key == "all" || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
+    val visible = (if (inVault) vault else shots.orEmpty()).filter {
+        (tab.key == "all" || inVault || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
             (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}" ||
             tags[it.baseName].orEmpty().any { t -> t.kind == Tag.PERSON && tab.key.equals("person:${t.name}", ignoreCase = true) }) &&
             (!todosOnly || it.todos.isNotEmpty()) &&
@@ -775,7 +854,7 @@ private fun GalleryScreen(
         when {
             shots == null -> Unit
             section == Section.Todos -> TodoList(shots, tags, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
-            shots.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
+            shots.isEmpty() && vault.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
             Row(
@@ -783,7 +862,12 @@ private fun GalleryScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 tabs.forEach { option ->
-                    ToggleButton(checked = tab.key == option.key, onCheckedChange = { tabKey = option.key }) {
+                    ToggleButton(
+                        checked = tab.key == option.key,
+                        onCheckedChange = {
+                            if (option.key == VAULT && !vaultOpen) onUnlockVault { tabKey = VAULT } else tabKey = option.key
+                        },
+                    ) {
                         Icon(option.icon, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(option.label, maxLines = 1)
@@ -891,7 +975,7 @@ private fun GalleryScreen(
                 if (visible.isEmpty()) {
                     item(span = StaggeredGridItemSpan.FullLine) {
                         Text(
-                            "Nothing matches.",
+                            if (inVault && vault.isEmpty()) stringResource(R.string.vault_empty) else "Nothing matches.",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 48.dp),
