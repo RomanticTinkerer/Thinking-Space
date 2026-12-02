@@ -25,8 +25,11 @@ class ProcessJob : JobService() {
         Thread {
             var finished = false
             try {
+                // Moves into the vault cut short leave public copies behind; finish them first.
+                runCatching { CaptureStore.healVault(this) }.onFailure { Timber.e(it, "Vault heal failed") }
                 val rows = MemoryMeta(this).all()
-                val shots = CaptureStore.listShots(this)
+                // Vaulted ones too: a memory vaulted before it was read would otherwise never be.
+                val shots = CaptureStore.listShots(this) + CaptureStore.vaultShots(this)
                 val read = Processor.readText(this, shots.filter { rows[it.baseName]?.ocr == null }, wait = false, stop = stop::get)
                 val heard = !Transcriber.enabled(this) ||
                     Processor.transcribe(this, shots.filter { rows[it.baseName]?.transcript == null }, wait = false, stop = stop::get)

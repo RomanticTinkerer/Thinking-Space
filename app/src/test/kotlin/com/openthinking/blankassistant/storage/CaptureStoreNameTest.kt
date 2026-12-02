@@ -35,4 +35,14 @@ class CaptureStoreNameTest {
         assertEquals(listOf("Screenshot1.webp", "Screenshot1_Note.m4a", "Screenshot1.pdf"), groups.getValue("Screenshot1").map { it.name })
         assertEquals(listOf("Screenshot2.png", "Screenshot2_Note (1).m4a"), groups.getValue("Screenshot2").map { it.name })
     }
+
+    @Test
+    fun leftoverVaultFilesStillTakeTheirNumber() {
+        // A note or PDF left in the vault without its image still owns Screenshot7, so 7 is never handed out again.
+        val names = listOf("Screenshot2.webp", "Screenshot7_Note.m4a", "Screenshot9.webp.part", "notes.txt")
+        val bases = names.mapNotNull(CaptureStore::vaultBaseOf).toSet()
+        assertEquals(setOf("Screenshot2", "Screenshot7"), bases)
+        assertEquals(8, CaptureStore.nextNumber(bases))
+        assertEquals("Screenshot3", CaptureStore.vaultBaseOf("Screenshot3 (1).pdf"))
+    }
 }

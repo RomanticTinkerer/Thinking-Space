@@ -15,7 +15,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
@@ -208,11 +207,16 @@ object Backup {
 
     data class RestoreReport(val restored: Int, val skipped: Int)
 
-    // One backup or restore at a time, even across activity recreation.
+    // One backup, restore or vault move at a time, even across activity recreation, so a backup never misses
+    // a memory halfway between the gallery and the vault.
     private val busy = AtomicBoolean(false)
 
-    private fun <T> exclusive(block: () -> T): T {
-        if (!busy.compareAndSet(false, true)) throw IllegalStateException("A backup or restore is already running")
+    /** Runs [block] alone. If a backup, restore or vault move is already on, returns [ifBusy] instead. */
+    internal fun <T> exclusive(
+        ifBusy: () -> T = { throw IllegalStateException("A backup, restore or vault move is already running") },
+        block: () -> T,
+    ): T {
+        if (!busy.compareAndSet(false, true)) return ifBusy()
         try {
             return block()
         } finally {
@@ -325,7 +329,7 @@ object Backup {
                                     val oldBase = CaptureStore.baseOf(fileName)!!
                                     withTemp(context, zip) { temp ->
                                         val local = existing[oldBase]
-                                        if (local != null && sameContent(context, temp, local.first, local.second)) {
+                                        if (local != null && CaptureStore.sameContent(context, temp, local.first, local.second)) {
                                             skippedCount++
                                             baseRemap[oldBase] = oldBase
                                             onProgress("Skipping $fileName (already present)...")
@@ -417,23 +421,6 @@ object Backup {
         } finally {
             temp.delete()
         }
-    }
-
-    private fun sameContent(context: Context, temp: File, uri: Uri, size: Long): Boolean {
-        if (temp.length() != size) return false
-        val local = runCatching { context.contentResolver.openInputStream(uri)?.use(::sha256) }.getOrNull() ?: return false
-        return temp.inputStream().use(::sha256).contentEquals(local)
-    }
-
-    private fun sha256(input: InputStream): ByteArray {
-        val md = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(64 * 1024)
-        while (true) {
-            val r = input.read(buf)
-            if (r == -1) break
-            md.update(buf, 0, r)
-        }
-        return md.digest()
     }
 
     private fun buildMetaJson(context: Context): String {

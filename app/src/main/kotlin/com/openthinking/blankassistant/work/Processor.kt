@@ -60,9 +60,12 @@ object Processor {
         val meta = MemoryMeta(context)
         val notes = list.filter { it.noteUri != null }
         return drain(Transcriber.busy, wait, notes, stop, step, { meta.transcript(it.baseName) }, { Transcriber.open(context) }) { t, shot ->
+            val note = shot.noteUri!!
+            // A note deleted or moved to the vault while queued can't be opened: store nothing, so it is not done for good.
+            val opens = runCatching { context.contentResolver.openFileDescriptor(note, "r")?.use { true } }.getOrNull() == true
             // ponytail: audio that cannot be decoded is stored as silent so it is not retried on every
             // launch (and the model reloaded each time); the viewer has a Retry button.
-            runCatching { t.transcribe(context, shot.noteUri!!) }.getOrNull().orEmpty().also { meta.setTranscript(shot.baseName, it) }
+            if (!opens) null else runCatching { t.transcribe(context, note) }.getOrNull().orEmpty().also { meta.setTranscript(shot.baseName, it) }
         }
     }
 

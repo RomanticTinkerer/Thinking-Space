@@ -394,23 +394,13 @@ class ViewerActivity : ComponentActivity() {
         if (base.isEmpty() || moving) return
         moving = true
         val name = base
-        val old = uri
         val out = vaulted
         io.execute {
             val why = if (out) CaptureStore.fromVault(this, name) else CaptureStore.toVault(this, name)
             // Where the image is now says whether it moved: toVault can report a stuck public file after a good move.
             val inVault = CaptureStore.vaultShots(this).find { it.baseName == name }?.uri
             val moved = (inVault != null) != out
-            val now = if (out) CaptureStore.existingImages(this)[name]?.first else inVault
-            // The alarm carries the old Uri, so book it again on the new one or its notification would open nothing.
-            val at = meta.reminderAt(name)
-            if (moved && now != null && at > 0L) {
-                val rule = meta.repeat(name)
-                val from = meta.repeatFrom(name) ?: at
-                Reminders.cancel(this, old, name)
-                Reminders.schedule(this, now, name, at)
-                meta.setRepeat(name, rule, from)
-            }
+            // CaptureStore moves a pending reminder onto the new Uri itself.
             runOnUiThread {
                 moving = false
                 if (why != null) {
