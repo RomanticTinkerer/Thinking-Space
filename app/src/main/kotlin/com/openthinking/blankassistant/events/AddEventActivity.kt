@@ -60,7 +60,7 @@ import kotlin.concurrent.thread
  * Adds events to the chosen calendar.
  * If 3 or fewer events and a calendar is chosen, it runs invisibly.
  * If more than 3 events or no calendar is chosen, it shows a review sheet.
- * ponytail: no duplicate check, so adding twice makes two.
+ * Events already in that calendar (same title, overlapping time) are skipped.
  */
 class AddEventActivity : ComponentActivity() {
     private var events: List<CalendarEvent> = emptyList()
@@ -128,22 +128,57 @@ class AddEventActivity : ComponentActivity() {
         }
         thread {
             val writeNotes = AppSettings.calendarNotes(this)
-            val added = runCatching { insertIntoCalendar(calendarId, toInsert, writeNotes) }
+            val existing = runCatching { existingEvents(calendarId, toInsert) }
+                .onFailure { Timber.e(it, "Could not check for duplicates") }
+                .getOrDefault(emptyList())
+            val newEvents = toInsert.filterNot { isDuplicate(it, existing) }
+            val skipped = toInsert.size - newEvents.size
+            val added = if (newEvents.isEmpty()) 0 else runCatching { insertIntoCalendar(calendarId, newEvents, writeNotes) }
                 .onFailure { Timber.e(it, "Could not add events") }
                 .getOrDefault(0)
             runOnUiThread {
-                if (added > 0) {
-                    Toast.makeText(
-                        this,
-                        resources.getQuantityString(R.plurals.msg_events_added, added, added),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    finish()
-                } else {
-                    fallback()
+                when {
+                    added > 0 -> {
+                        val message = if (skipped > 0) {
+                            resources.getString(R.string.msg_events_added_skipped, added, skipped)
+                        } else {
+                            resources.getQuantityString(R.plurals.msg_events_added, added, added)
+                        }
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        finish()
+                    }
+                    newEvents.isEmpty() -> {
+                        Toast.makeText(this, R.string.msg_events_already_added, Toast.LENGTH_SHORT).show()
+                        finish()
+                    }
+                    else -> fallback()
                 }
             }
         }
+    }
+
+    /** Events already in [calendarId] whose start or end touches the candidates' window. */
+    private fun existingEvents(calendarId: Long, candidates: List<CalendarEvent>): List<ExistingEvent> {
+        val from = candidates.minOf { it.start }
+        val to = candidates.maxOf { maxOf(it.end, it.start + 1) }
+        val list = mutableListOf<ExistingEvent>()
+        contentResolver.query(
+            Events.CONTENT_URI,
+            arrayOf(Events.TITLE, Events.DTSTART, Events.DTEND, Events.ALL_DAY),
+            "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} != 1 AND ${Events.DTEND} > ? AND ${Events.DTSTART} < ?",
+            arrayOf(calendarId.toString(), from.toString(), to.toString()),
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                list += ExistingEvent(
+                    title = cursor.getString(0).orEmpty(),
+                    start = cursor.getLong(1),
+                    end = cursor.getLong(2),
+                    allDay = cursor.getInt(3) == 1,
+                )
+            }
+        }
+        return list
     }
 
     private fun insertIntoCalendar(calendarId: Long, toInsert: List<CalendarEvent>, writeNotes: Boolean): Int {

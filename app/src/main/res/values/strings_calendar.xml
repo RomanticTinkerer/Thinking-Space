@@ -4,4 +4,6 @@
         <item quantity="one">Added %d event</item>
         <item quantity="other">Added %d events</item>
     </plurals>
+    <string name="msg_events_added_skipped">Added %1$d, skipped %2$d already on your calendar</string>
+    <string name="msg_events_already_added">Already on your calendar</string>
 </resources>
