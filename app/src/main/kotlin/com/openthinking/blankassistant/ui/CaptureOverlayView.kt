@@ -40,6 +40,8 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.toArgb
 import com.dot.gallery.R as EditorR
 import com.openthinking.blankassistant.R
 import com.openthinking.blankassistant.text.TextAction
@@ -1130,28 +1132,34 @@ class CaptureOverlayView(
     private class Tone(val fill: Int, val content: Int)
 
     /**
-     * Dark Material 3 colours. On Android 12+ they come from the wallpaper's tonal palettes (the same
-     * ones the app's dynamic colour uses); older phones get the baseline purple.
+     * Dark Material 3 colours, seeded from the wallpaper like the app's theme ([wallpaperScheme]). If the
+     * wallpaper gives no colour we use the system palette, and with "Wallpaper colours" off or on older
+     * phones the baseline purple.
      */
     private class Palette(private val context: Context) {
-        private val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        private fun pick(id: Int, fallback: Long): Int =
-            if (dynamic) context.getColor(id) else fallback.toInt()
+        private val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            appPrefs(context).getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC)
+        private val scheme = if (dynamic) wallpaperScheme(context, dark = true) else null
+        private fun pick(id: Int, fallback: Long, role: ColorScheme.() -> androidx.compose.ui.graphics.Color): Int = when {
+            scheme != null -> scheme.role().toArgb()
+            dynamic -> context.getColor(id)
+            else -> fallback.toInt()
+        }
 
-        val surfaceHigh = pick(android.R.color.system_neutral1_800, 0xFF2B2930)
-        val onSurface = pick(android.R.color.system_neutral1_100, 0xFFE6E0E9)
-        val ripple = pick(android.R.color.system_neutral1_100, 0xFFE6E0E9) and 0x00FFFFFF or 0x33000000
+        val surfaceHigh = pick(android.R.color.system_neutral1_800, 0xFF2B2930) { surfaceContainerHigh }
+        val onSurface = pick(android.R.color.system_neutral1_100, 0xFFE6E0E9) { onSurface }
+        val ripple = onSurface and 0x00FFFFFF or 0x33000000
         val primary = Tone(
-            pick(android.R.color.system_accent1_200, 0xFFD0BCFF),
-            pick(android.R.color.system_accent1_800, 0xFF381E72),
+            pick(android.R.color.system_accent1_200, 0xFFD0BCFF) { primary },
+            pick(android.R.color.system_accent1_800, 0xFF381E72) { onPrimary },
         )
         val secondary = Tone(
-            pick(android.R.color.system_accent2_700, 0xFF4A4458),
-            pick(android.R.color.system_accent2_100, 0xFFE8DEF8),
+            pick(android.R.color.system_accent2_700, 0xFF4A4458) { secondaryContainer },
+            pick(android.R.color.system_accent2_100, 0xFFE8DEF8) { onSecondaryContainer },
         )
         val tertiary = Tone(
-            pick(android.R.color.system_accent3_700, 0xFF633B48),
-            pick(android.R.color.system_accent3_100, 0xFFFFD8E4),
+            pick(android.R.color.system_accent3_700, 0xFF633B48) { tertiaryContainer },
+            pick(android.R.color.system_accent3_100, 0xFFFFD8E4) { onTertiaryContainer },
         )
         val error = Tone(0xFFF2B8B5.toInt(), 0xFF601410.toInt()) // red stays red: it means "recording"
     }

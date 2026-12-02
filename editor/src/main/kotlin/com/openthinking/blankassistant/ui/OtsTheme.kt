@@ -1,9 +1,13 @@
 package com.openthinking.blankassistant.ui
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
@@ -27,8 +31,29 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import com.dot.gallery.R
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamicColorScheme
 
 fun appPrefs(context: Context): SharedPreferences = context.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+private val schemeCache = HashMap<Pair<Int, Boolean>, ColorScheme>()
+
+/**
+ * A scheme seeded from the wallpaper's own main colour. The system Material You palette can be a preset
+ * that has nothing to do with the wallpaper, so we don't trust it. Null when the wallpaper gives no colours
+ * (some live wallpapers do this) or on Android 11, where callers fall back.
+ */
+fun wallpaperScheme(context: Context, dark: Boolean): ColorScheme? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    val seed = runCatching {
+        WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
+    }.getOrNull() ?: return null
+    return synchronized(schemeCache) {
+        schemeCache.getOrPut(seed to dark) {
+            dynamicColorScheme(seedColor = Color(seed), isDark = dark, style = PaletteStyle.TonalSpot)
+        }
+    }
+}
 
 /** One font file (Google Sans Flex is variable); each text style picks its own axes from the design language. */
 private fun family(f: Face, weightBoost: Int = 0): FontFamily {
@@ -84,8 +109,8 @@ private fun flexTypography(f: TypeScale): Typography {
 }
 
 /**
- * The active [DesignLanguage] (Material 3 Expressive by default) applied to Material 3. Colours follow the wallpaper (Material You,
- * Android 12+) unless switched off; light, dark or system comes from Settings, and dark can go pure black.
+ * The active [DesignLanguage] (Material 3 Expressive by default) applied to Material 3. Colours follow the wallpaper
+ * (seeded from the wallpaper itself, Android 12+) unless switched off; light, dark or system comes from Settings, and dark can go pure black.
  * [forceDark] overrides the mode (the editor uses it). Lives in the editor module so the app shares it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -100,6 +125,16 @@ fun OtsTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    // Bumped when the wallpaper changes so the scheme gets rebuilt from the new seed.
+    var wallpaperTick by remember { mutableStateOf(0) }
+    DisposableEffect(context) {
+        val wm = WallpaperManager.getInstance(context)
+        val listener = WallpaperManager.OnColorsChangedListener { _, which ->
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) wallpaperTick++
+        }
+        wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper()))
+        onDispose { wm.removeOnColorsChangedListener(listener) }
+    }
     val lang = settings.language
     val dark = forceDark ?: when (settings.mode) {
         DesignConfig.ThemeMode.System -> isSystemInDarkTheme()
@@ -108,7 +143,8 @@ fun OtsTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
     }
     val base = when {
         settings.dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            remember(dark, wallpaperTick) { wallpaperScheme(context, dark) }
+                ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme()
         else -> expressiveLightColorScheme()
     }

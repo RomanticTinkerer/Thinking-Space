@@ -40,6 +40,8 @@ dependencies {
     implementation(libs.compose.activity)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
+    // Builds the colour scheme from the wallpaper's own seed colour. MIT licensed.
+    implementation(libs.materialkolor)
     // On-device AI (MobileSAM cutout, UltraFace face blur). MIT licensed.
     implementation(libs.onnxruntime.android)
 
