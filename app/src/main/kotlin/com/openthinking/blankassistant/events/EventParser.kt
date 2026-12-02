@@ -15,8 +15,6 @@ data class CalendarEvent(
     val allDay: Boolean,
     val location: String?,
     val notes: String,
-    val sourceZone: ZoneId? = null,
-    val sourceZoneLabel: String? = null,
 )
 
 /**
@@ -52,33 +50,9 @@ object EventParser {
     private val RELATIVE = Regex("""\b(day after tomorrow|tomorrow|today|tonight)\b""", I)
     private val WEEKDAY = Regex("""\b(?:(this|next|on)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(this|next|on)\s+(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b""", I)
 
-    private const val TZ_TOKEN =
-        """(?:GMT|UTC)[+-]\d{1,2}(?::\d{2})?(?!\d|:\d)|(?:IST|EST|EDT|ET|CST|CDT|MST|MDT|PST|PDT|PT|CEST|CET|BST|GMT|UTC)\b"""
-    private val TRAILING_ZONE = Regex("""^\s+($TZ_TOKEN)""", I)
-    private val OFFSET_ZONE = Regex("""^(?:GMT|UTC)([+-])(\d{1,2})(?::(\d{2}))?$""", I)
-    // IST can mean Ireland or Israel too; here it means India (Asia/Kolkata).
-    private val ZONE_IDS = mapOf(
-        "IST" to ZoneId.of("Asia/Kolkata"),
-        "EST" to ZoneId.of("America/New_York"),
-        "EDT" to ZoneId.of("America/New_York"),
-        "ET" to ZoneId.of("America/New_York"),
-        "PST" to ZoneId.of("America/Los_Angeles"),
-        "PDT" to ZoneId.of("America/Los_Angeles"),
-        "PT" to ZoneId.of("America/Los_Angeles"),
-        "CST" to ZoneId.of("America/Chicago"),
-        "CDT" to ZoneId.of("America/Chicago"),
-        "MST" to ZoneId.of("America/Denver"),
-        "MDT" to ZoneId.of("America/Denver"),
-        "CET" to ZoneId.of("Europe/Paris"),
-        "CEST" to ZoneId.of("Europe/Paris"),
-        "BST" to ZoneId.of("Europe/London"),
-        "GMT" to ZoneOffset.UTC,
-        "UTC" to ZoneOffset.UTC,
-    )
-
     // "7:30 PM", "7 pm", "19:30", and ranges "7-9 PM", "18:30 - 20:00", "7 PM to 9 PM".
     private val TIME = Regex(
-        """(?<![\d:./+-])(\d{1,2})(?:([:.])(\d{2}))?\s*([ap]\.?m\b\.?)?(?:(?:\s+($TZ_TOKEN))?\s*(?:-|\u2013|\u2014|to|until|till)\s*(\d{1,2})(?:([:.])(\d{2}))?\s*([ap]\.?m\b\.?)?)?(?!\d)""", I,
+        """(?<![\d:./-])(\d{1,2})(?:([:.])(\d{2}))?\s*([ap]\.?m\b\.?)?(?:\s*(?:-|\u2013|\u2014|to|until|till)\s*(\d{1,2})(?:([:.])(\d{2}))?\s*([ap]\.?m\b\.?)?)?(?!\d)""", I,
     )
     private val BARE_AT = Regex("""(?:\bat|@)\s*(\d{1,2})(?::(\d{2}))?(?:\s*o'?\s?clock)?(?!\d|\s*(?:[ap]\.?m\b|:))|\b(\d{1,2})\s*o'?\s?clock\b""", I)
     private val DIGITISH_TIME = Regex("""(?<![\w:.])[0-9OolI]{1,2}[:.][0-9OolI]{2}(?![\w:.])""")
@@ -111,14 +85,7 @@ object EventParser {
 
     private class Day(val from: LocalDate, val to: LocalDate, val line: Int)
     // [stamp]: a time that ends a line after some words ("Sam 6:53 PM"): when a message was sent, not when something happens.
-    private class Clock(
-        val from: LocalTime,
-        val to: LocalTime?,
-        val line: Int,
-        val stamp: Boolean = false,
-        val zone: ZoneId? = null,
-        val zoneLabel: String? = null,
-    )
+    private class Clock(val from: LocalTime, val to: LocalTime?, val line: Int, val stamp: Boolean = false)
 
     fun parse(
         text: String,
@@ -215,15 +182,10 @@ object EventParser {
             for (m in TIME.findAll(line)) {
                 if (spans[i].any { it.overlaps(m.range) }) continue
                 clock(m.groupValues)?.let {
-                    val tz = trailingZone(line, m.range.last + 1)
-                    val parsedZone = tz?.let { t -> t.first to t.second }
-                        ?: m.groupValues[5].takeIf { z -> z.isNotEmpty() }?.let(::parseZone)
-                    val endIdx = tz?.third ?: m.range.last
                     val before = line.substring(0, m.range.first).trimEnd()
-                    val stamp = parsedZone == null && before.any(Char::isLetter) && !BEFORE_REAL_TIME.containsMatchIn(before) &&
-                        line.substring(endIdx + 1).none(Char::isLetterOrDigit)
-                    clocks += Clock(it.first, it.second, i, stamp, parsedZone?.first, parsedZone?.second)
-                    spans[i] += m.range.first..endIdx
+                    val stamp = before.any(Char::isLetter) && !BEFORE_REAL_TIME.containsMatchIn(before) &&
+                        line.substring(m.range.last + 1).none(Char::isLetterOrDigit)
+                    clocks += Clock(it.first, it.second, i, stamp); spans[i] += m.range
                 }
             }
             // "at 5" and "7 o'clock" have no am/pm: 1-7 is taken as the afternoon or evening, 8-11 as morning unless the text says night.
@@ -233,15 +195,13 @@ object EventParser {
                 val minutes = m.groupValues[2].ifEmpty { "0" }.toInt()
                 if (h !in 1..12 || minutes > 59) continue
                 val evening = h in 1..7 || (h in 8..11 && NIGHT.containsMatchIn(text))
-                val tz = trailingZone(line, m.range.last + 1)
-                clocks += Clock(LocalTime.of(if (h == 12) 12 else if (evening) h + 12 else h, minutes), null, i, zone = tz?.first, zoneLabel = tz?.second)
-                spans[i] += m.range.first..(tz?.third ?: m.range.last)
+                clocks += Clock(LocalTime.of(if (h == 12) 12 else if (evening) h + 12 else h, minutes), null, i)
+                spans[i] += m.range
             }
             for (m in NOON.findAll(line)) {
                 if (spans[i].any { it.overlaps(m.range) }) continue
-                val tz = trailingZone(line, m.range.last + 1)
-                clocks += Clock(if (m.value.equals("noon", true)) LocalTime.NOON else LocalTime.MIDNIGHT, null, i, zone = tz?.first, zoneLabel = tz?.second)
-                spans[i] += m.range.first..(tz?.third ?: m.range.last)
+                clocks += Clock(if (m.value.equals("noon", true)) LocalTime.NOON else LocalTime.MIDNIGHT, null, i)
+                spans[i] += m.range
             }
         }
 
@@ -262,7 +222,7 @@ object EventParser {
                 soonEvents += CalendarEvent(title, start, start + 86_400_000L, true, null, text.trim().take(1000))
             } else {
                 val anchor = clocks.filter { it.line in (i - 3)..i }.lastOrNull()
-                val from = anchor?.let { today.atTime(it.from).atZone(it.zone ?: zone).toInstant().toEpochMilli() } ?: now
+                val from = anchor?.let { today.atTime(it.from).atZone(zone).toInstant().toEpochMilli() } ?: now
                 val millis = if (word.startsWith("half")) 1_800_000L else n * if (unit.startsWith("h")) 3_600_000L else 60_000L
                 val start = from + millis
                 if (start >= now - 3_600_000L) soonEvents += CalendarEvent(title, start, start + 3_600_000L, false, null, text.trim().take(1000))
@@ -294,18 +254,14 @@ object EventParser {
                 continue
             }
             for (c in times.sortedBy { it.line }) {
-                val eventZone = c.zone ?: zone
-                val start = day.from.atTime(c.from).atZone(eventZone).toInstant().toEpochMilli()
+                val start = day.from.atTime(c.from).atZone(zone).toInstant().toEpochMilli()
                 var end = start + 60 * 60 * 1000L
                 c.to?.let { to ->
-                    var e = day.from.atTime(to).atZone(eventZone)
+                    var e = day.from.atTime(to).atZone(zone)
                     if (!e.toInstant().isAfter(java.time.Instant.ofEpochMilli(start))) e = e.plusDays(1) // "10 PM - 1 AM"
                     end = e.toInstant().toEpochMilli()
                 }
-                out.putIfAbsent(
-                    "$start-$end",
-                    CalendarEvent(title(lines, spans, c.line, day.line), start, end, false, where(lines, day.line, c.line), notes, c.zone, c.zoneLabel),
-                )
+                out.putIfAbsent("$start-$end", CalendarEvent(title(lines, spans, c.line, day.line), start, end, false, where(lines, day.line, c.line), notes))
             }
         }
         return (out.values + soon).sortedBy { it.start }.take(40) // more than 3 opens a review sheet, so a syllabus can come through whole
@@ -363,17 +319,17 @@ object EventParser {
         return h % 12 + if (ap[0].equals('p', true)) 12 else 0
     }
 
-    /** Groups: 1 hour, 2 separator, 3 minutes, 4 am/pm, 5 optional start zone, then 6..9 for the end of a range. Null if it is not a clock time. */
+    /** Groups: 1 hour, 2 separator, 3 minutes, 4 am/pm, then the same four for the end of a range. Null if it is not a clock time. */
     private fun clock(g: List<String>): Pair<LocalTime, LocalTime?>? {
         val m1 = g[3].ifEmpty { "0" }.toInt()
-        val m2 = g[8].ifEmpty { "0" }.toInt()
+        val m2 = g[7].ifEmpty { "0" }.toInt()
         if (m1 > 59 || m2 > 59) return null
         val single = g[4].isNotEmpty() || g[2] == ":"
-        val ranged = g[6].isNotEmpty() && (g[4].isNotEmpty() || g[9].isNotEmpty() || (g[2] == ":" && g[7] == ":"))
+        val ranged = g[5].isNotEmpty() && (g[4].isNotEmpty() || g[8].isNotEmpty() || (g[2] == ":" && g[6] == ":"))
         if (ranged) {
-            val ap2 = g[9]
+            val ap2 = g[8]
             val ap1 = g[4].ifEmpty { ap2 }
-            val endH = hour(g[6].toInt(), g[9].ifEmpty { ap1 }) ?: return null
+            val endH = hour(g[5].toInt(), g[8].ifEmpty { ap1 }) ?: return null
             var startH = hour(g[1].toInt(), ap1) ?: return null
             if (g[4].isEmpty() && startH > endH && startH >= 12) startH -= 12 // "11-1 PM" means 11 AM
             return LocalTime.of(startH, m1) to LocalTime.of(endH, m2)
@@ -382,24 +338,6 @@ object EventParser {
         // "7.30 pm" is a time but a bare "7.30" is not.
         if (g[2] == "." && g[4].isEmpty()) return null
         return LocalTime.of(hour(g[1].toInt(), g[4]) ?: return null, m1) to null
-    }
-
-    private fun trailingZone(line: String, startIndex: Int): Triple<ZoneId, String, Int>? {
-        if (startIndex >= line.length) return null
-        val m = TRAILING_ZONE.find(line.substring(startIndex)) ?: return null
-        val (z, label) = parseZone(m.groupValues[1]) ?: return null
-        return Triple(z, label, startIndex + m.range.last)
-    }
-
-    private fun parseZone(raw: String): Pair<ZoneId, String>? {
-        val upper = raw.uppercase(Locale.ROOT)
-        ZONE_IDS[upper]?.let { return it to upper }
-        val m = OFFSET_ZONE.matchEntire(upper) ?: return null
-        val sign = if (m.groupValues[1] == "-") -1 else 1
-        val hours = m.groupValues[2].toInt()
-        val minutes = m.groupValues[3].ifEmpty { "0" }.toInt()
-        if (hours > 18 || minutes > 59 || (hours == 18 && minutes > 0)) return null
-        return ZoneOffset.ofHoursMinutes(sign * hours, sign * minutes) to upper
     }
 
     /** The line with its dates and times cut out, or the nearest line that still says something. */

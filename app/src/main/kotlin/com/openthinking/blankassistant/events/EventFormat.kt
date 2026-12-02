@@ -3,7 +3,6 @@ package com.openthinking.blankassistant.events
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -13,37 +12,13 @@ data class ReminderOption(val label: String, val at: Long, val preferred: Boolea
 
 private val DEADLINE_WORDS = Regex("""\b(due|deadline|submit\w*|closes?|apply\s+by|last\s+date)\b""", RegexOption.IGNORE_CASE)
 private val RENEWAL_WORDS = Regex("""\b(renew\w*|expires?|expiry|valid\s+until|warranty)\b""", RegexOption.IGNORE_CASE)
-private val ZONE_LABELS = mapOf(
-    "Asia/Kolkata" to ("IST" to "IST"),
-    "America/New_York" to ("EST" to "EDT"),
-    "America/Los_Angeles" to ("PST" to "PDT"),
-    "America/Chicago" to ("CST" to "CDT"),
-    "America/Denver" to ("MST" to "MDT"),
-    "Europe/Paris" to ("CET" to "CEST"),
-    "Europe/London" to ("GMT" to "BST"),
-)
 
-private fun shortZoneLabel(t: ZonedDateTime, locale: Locale): String {
-    if (t.zone.id == "GMT") return "GMT"
-    if (t.zone.normalized() == ZoneOffset.UTC) return "UTC"
-    ZONE_LABELS[t.zone.id]?.let { (std, dst) ->
-        return if (t.zone.rules.isDaylightSavings(t.toInstant())) dst else std
-    }
-    return DateTimeFormatter.ofPattern("z", locale).format(t)
-}
-
-/** "Fri, 21 Nov · 6:30 PM", "Fri, 21 Nov · 3:00 PM EST (1:30 AM IST)", or "Fri, 21 Nov · All day". All-day events are UTC midnights, so they are read in UTC. */
+/** "Fri, 21 Nov · 6:30 PM", or "Fri, 21 Nov · All day". All-day events are UTC midnights, so they are read in UTC. */
 fun CalendarEvent.whenText(zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
     val day = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
     if (allDay) return Instant.ofEpochMilli(start).atZone(ZoneOffset.UTC).format(day) + " \u00b7 All day"
-    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
-    val local = Instant.ofEpochMilli(start).atZone(zone)
-    val src = sourceZone?.let { Instant.ofEpochMilli(start).atZone(it) }
-    if (src != null && src.offset != local.offset) {
-        val srcLabel = sourceZoneLabel ?: shortZoneLabel(src, locale)
-        return "${src.format(day)} \u00b7 ${src.format(time)} $srcLabel (${local.format(time)} ${shortZoneLabel(local, locale)})"
-    }
-    return local.format(day) + " \u00b7 " + local.format(time)
+    val t = Instant.ofEpochMilli(start).atZone(zone)
+    return t.format(day) + " \u00b7 " + t.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
 }
 
 /** Alarm times that are still ahead of [now]. All-day events ring at 9 AM, since they have no time of their own. */
