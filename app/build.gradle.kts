@@ -45,7 +45,7 @@ android {
         compose = true
     }
 
-    // The speech and OCR models are bundled as assets. Store them uncompressed: they are already int8-quantised,
+    // The speech, OCR, and LLM models are bundled as assets. Store them uncompressed: they are already quantised,
     // so zipping gains nothing and would only slow down loading.
     androidResources { noCompress += "onnx" }
 
@@ -53,6 +53,7 @@ android {
     // We only ship arm64 (see abiFilters), where sherpa links ONNX Runtime statically, so this never matters.
     packaging { jniLibs.pickFirsts += "lib/x86/libonnxruntime.so" }
     sourceSets["main"].assets.directories.add("asr-model")
+    sourceSets["main"].assets.directories.add("llm-model")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -81,26 +82,12 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Fetches what the voice-note transcriber needs. Everything lands in git-ignored folders, so the repo stays small
-// and the app needs no internet permission: only the build machine goes online, once.
-// Whisper base.en (int8, English, MIT), Silero VAD (MIT) and the sherpa-onnx library (Apache-2.0).
-val downloadAsr by tasks.registering {
-    // Pinned to one revision, so the sizes below always match.
-    val hf = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/59eea950fc76df2453efb57e6c0fd334548e8ffe"
-    val sherpa = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
-    // target file -> (url, expected size in bytes). The asr/ folder becomes the asr/ folder inside the APK's assets.
-    val files = mapOf(
-        "asr-model/asr/encoder.int8.onnx" to (("$hf/base.en-encoder.int8.onnx") to 29_120_534L),
-        "asr-model/asr/decoder.int8.onnx" to (("$hf/base.en-decoder.int8.onnx") to 130_669_978L),
-        "asr-model/asr/tokens.txt" to (("$hf/base.en-tokens.txt") to 835_554L),
-        "asr-model/asr/silero_vad.onnx" to (("$sherpa/asr-models/silero_vad.onnx") to 643_854L),
-        "libs/sherpa-onnx.aar" to (("$sherpa/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar") to 38_691_998L),
-    )
-    outputs.files(files.keys.map { file(it) })
-    outputs.upToDateWhen { files.all { (path, spec) -> file(path).length() == spec.second } }
+fun Task.configurePinnedDownload(files: Map<String, Pair<String, Long>>) {
+    outputs.files(files.keys.map { project.file(it) })
+    outputs.upToDateWhen { files.all { (path, spec) -> project.file(path).length() == spec.second } }
     doLast {
         files.forEach { (path, spec) ->
-            val target = file(path)
+            val target = project.file(path)
             if (target.length() == spec.second) return@forEach
             logger.lifecycle("Downloading $path (${spec.second / 1_000_000} MB)")
             target.parentFile.mkdirs()
@@ -111,4 +98,36 @@ val downloadAsr by tasks.registering {
         }
     }
 }
-tasks.named("preBuild") { dependsOn(downloadAsr) }
+
+// Fetches what the voice-note transcriber needs. Everything lands in git-ignored folders, so the repo stays small
+// and the app needs no internet permission: only the build machine goes online, once.
+// Whisper base.en (int8, English, MIT), Silero VAD (MIT) and the sherpa-onnx library (Apache-2.0).
+val downloadAsr by tasks.registering {
+    // Pinned to one revision, so the sizes below always match.
+    val hf = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/59eea950fc76df2453efb57e6c0fd334548e8ffe"
+    val sherpa = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+    // target file -> (url, expected size in bytes). The asr/ folder becomes the asr/ folder inside the APK's assets.
+    configurePinnedDownload(
+        mapOf(
+            "asr-model/asr/encoder.int8.onnx" to (("$hf/base.en-encoder.int8.onnx") to 29_120_534L),
+            "asr-model/asr/decoder.int8.onnx" to (("$hf/base.en-decoder.int8.onnx") to 130_669_978L),
+            "asr-model/asr/tokens.txt" to (("$hf/base.en-tokens.txt") to 835_554L),
+            "asr-model/asr/silero_vad.onnx" to (("$sherpa/asr-models/silero_vad.onnx") to 643_854L),
+            "libs/sherpa-onnx.aar" to (("$sherpa/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar") to 38_691_998L),
+        ),
+    )
+}
+
+// Fetches Qwen2.5-0.5B-Instruct (q4f16 ONNX, Apache-2.0) and its tokenizer for offline intent parsing.
+// The llm/ subfolder becomes llm/ inside the APK's assets.
+val downloadLlm by tasks.registering {
+    val hf = "https://huggingface.co/onnx-community/Qwen2.5-0.5B-Instruct/resolve/22942cb7d7ba4cc81bb4673549ca4d4614469b5e"
+    configurePinnedDownload(
+        mapOf(
+            "llm-model/llm/model_q4f16.onnx" to (("$hf/onnx/model_q4f16.onnx") to 483_003_582L),
+            "llm-model/llm/tokenizer.json" to (("$hf/tokenizer.json") to 7_031_673L),
+        ),
+    )
+}
+
+tasks.named("preBuild") { dependsOn(downloadAsr, downloadLlm) }
