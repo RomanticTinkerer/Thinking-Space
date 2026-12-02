@@ -30,6 +30,7 @@ import com.openthinking.blankassistant.events.AddEventActivity
 import com.openthinking.blankassistant.events.Move
 import com.openthinking.blankassistant.events.MoveCandidates
 import com.openthinking.blankassistant.events.Moves
+import com.openthinking.blankassistant.events.title
 import com.openthinking.blankassistant.events.default
 import com.openthinking.blankassistant.events.reminderOptions
 import com.openthinking.blankassistant.events.whenText
@@ -56,8 +57,6 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 /**
  * One assistant invocation (hold power button, etc.).
@@ -362,15 +361,6 @@ class AssistSession(sessionContext: Context) :
         Moves.find(text, MoveCandidates.load(context).filter { it.id != self }, LocalDate.now())
             ?.takeIf { it.newAt != it.candidate.at && it.newAt.isAfter(LocalDateTime.now()) }
     }.onFailure { Timber.w(it, "Could not look for a moved event") }.getOrNull()
-
-    /** First few words of the older memory, for the chip. */
-    private fun Move.title(): String = candidate.text.split(Regex("\\s+")).filter { it.isNotBlank() }.take(3).joinToString(" ").take(24)
-
-    /** "4:30 PM", or "Sun 6:00 PM" when the day changes too. */
-    private fun Move.whenText(): String {
-        val time = newAt.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-        return if (newAt.toLocalDate() == candidate.at.toLocalDate()) time else newAt.format(DateTimeFormatter.ofPattern("EEE ")) + time
-    }
 
     // --- VoiceNoteRecorder.Callbacks ---------------------------------------------------------
 

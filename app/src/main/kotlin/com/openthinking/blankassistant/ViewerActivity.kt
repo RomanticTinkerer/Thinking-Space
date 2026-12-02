@@ -123,6 +123,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.openthinking.blankassistant.events.Move
+import com.openthinking.blankassistant.events.Moves
+import com.openthinking.blankassistant.events.MoveCandidates
+import com.openthinking.blankassistant.events.title
+import com.openthinking.blankassistant.events.whenText
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlinx.coroutines.launch
 import com.openthinking.blankassistant.text.TextAction
 import com.openthinking.blankassistant.text.TextActions
 import com.openthinking.blankassistant.text.Todos
@@ -158,7 +168,7 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var uri: Uri
     private lateinit var player: NotePlayer
     private lateinit var meta: MemoryMeta
-    private var base = ""
+    private var base by mutableStateOf("")
     private var image by mutableStateOf<ImageBitmap?>(null)
     private var note by mutableStateOf<Uri?>(null)
     private var caption by mutableStateOf("")
@@ -182,6 +192,7 @@ class ViewerActivity : ComponentActivity() {
         setContent {
             OtsTheme {
                 ViewerScreen(
+                    base = base,
                     image = image,
                     hasNote = note != null,
                     player = player,
@@ -397,6 +408,7 @@ class ViewerActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ViewerScreen(
+    base: String,
     image: ImageBitmap?,
     hasNote: Boolean,
     player: NotePlayer,
@@ -433,6 +445,20 @@ private fun ViewerScreen(
     val events = remember(ocrText) { ocrText?.let(EventParser::parse).orEmpty() }
     val actions by produceState(emptyList<TextAction>(), ocrText) {
         value = withContext(Dispatchers.Default) { ocrText?.let { TextActions.find(context, it) }.orEmpty() }
+    }
+    // "pickup moved to 4:30" here may be about another memory's reminder; offer to move it, only on a tap.
+    var moved by remember(base) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val move by produceState<Move?>(null, base, caption, ocrText) {
+        value = null
+        if (base.isEmpty()) return@produceState
+        delay(500) // the caption changes per keystroke; wait for a pause
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                Moves.find("$caption\n${ocrText.orEmpty()}", MoveCandidates.load(context).filter { it.id != base }, LocalDate.now())
+                    ?.takeIf { it.newAt != it.candidate.at && it.newAt.isAfter(LocalDateTime.now()) }
+            }.onFailure { Timber.w(it, "Could not look for a moved event") }.getOrNull()
+        }
     }
     var promptShown by remember { mutableStateOf(false) }
     LaunchedEffect(events.isNotEmpty()) { if (events.isNotEmpty()) promptShown = true }
@@ -505,6 +531,24 @@ private fun ViewerScreen(
                             onClick = { promptShown = true },
                             leadingIcon = { Icon(Icons.Rounded.Event, contentDescription = null) },
                             label = { Text("Event found") },
+                        )
+                    }
+                    move?.takeIf { !moved }?.let { m ->
+                        AssistChip(
+                            onClick = {
+                                moved = true
+                                scope.launch {
+                                    val at = m.newAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                    val ok = withContext(Dispatchers.IO) {
+                                        CaptureStore.existingImages(context)["${m.candidate.id}.png"]?.first
+                                            ?.also { Reminders.schedule(context, it, m.candidate.id, at) } != null
+                                    }
+                                    if (ok) Toast.makeText(context, context.getString(R.string.msg_moved, m.whenText()), Toast.LENGTH_SHORT).show()
+                                    else Toast.makeText(context, R.string.msg_move_failed, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
+                            label = { Text(stringResource(R.string.chip_move, m.title(), m.whenText()), maxLines = 1) },
                         )
                     }
                     actions.forEach { action ->
