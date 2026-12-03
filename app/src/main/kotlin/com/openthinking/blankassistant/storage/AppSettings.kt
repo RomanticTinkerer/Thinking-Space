@@ -17,6 +17,7 @@ object AppSettings {
     const val QUIET_START = "quiet_start"
     const val QUIET_END = "quiet_end"
     const val POWER_VOICE = "power_voice"
+    const val SMART_INTENTS = "smart_voice_intents"
 
     private const val VOICE_INTENTS_PREFS = "voice_intents"
 
@@ -55,6 +56,10 @@ object AppSettings {
     /** Holding power starts a voice note instead of taking a screenshot. Off by default. */
     fun powerVoice(context: Context): Boolean = prefs(context).getBoolean(POWER_VOICE, false)
     fun setPowerVoice(context: Context, voice: Boolean) = prefs(context).edit().putBoolean(POWER_VOICE, voice).apply()
+
+    /** Uses the built-in model when rules miss a reminder in a voice note. On by default. */
+    fun smartIntents(context: Context): Boolean = prefs(context).getBoolean(SMART_INTENTS, true)
+    fun setSmartIntents(context: Context, enabled: Boolean) = prefs(context).edit().putBoolean(SMART_INTENTS, enabled).apply()
 
     /** Marks a voice note recorded via hold-power or MemoActivity so intent checks run once when transcribed. */
     fun markVoiceMemo(context: Context, base: String) {

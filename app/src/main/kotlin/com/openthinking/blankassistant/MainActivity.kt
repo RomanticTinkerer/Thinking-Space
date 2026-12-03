@@ -92,6 +92,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.openthinking.blankassistant.asr.Transcriber
+import com.openthinking.blankassistant.llm.Brain
 import com.openthinking.blankassistant.reminder.Digest
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.Backup
@@ -353,6 +354,8 @@ private fun SettingsScreen(
     var calendarNotes by remember { mutableStateOf(AppSettings.calendarNotes(context)) }
     var rememberedCalendarId by remember { mutableStateOf(AppSettings.calendarId(context)) }
     var transcribe by remember { mutableStateOf(prefs.getBoolean(Transcriber.PREF_KEY, true)) }
+    var smartIntents by remember { mutableStateOf(AppSettings.smartIntents(context)) }
+    val hasBrain = remember { Brain.available(context) }
     var digest by remember { mutableStateOf(AppSettings.digest(context)) }
     var digestMinute by remember { mutableStateOf(AppSettings.digestMinute(context)) }
     var pickDigestTime by remember { mutableStateOf(false) }
@@ -627,6 +630,30 @@ private fun SettingsScreen(
                             "Runs on your phone, English only. Makes voice notes searchable.",
                             onClick = { transcribe = !transcribe; prefs.edit().putBoolean(Transcriber.PREF_KEY, transcribe).apply() },
                             trailing = { Switch(checked = transcribe, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        val canModel = transcribe && hasBrain
+                        SettingRow(
+                            Icons.Rounded.AutoAwesome, "Suggest reminders from voice notes",
+                            when {
+                                !hasBrain -> "Built-in model is missing from this build."
+                                !transcribe -> "Turn on writing voice notes out as text first."
+                                else -> "Uses a small built-in model when plain rules miss a reminder. Runs on your phone."
+                            },
+                            onClick = if (canModel) {
+                                {
+                                    smartIntents = !smartIntents
+                                    AppSettings.setSmartIntents(context, smartIntents)
+                                }
+                            } else null,
+                            trailing = {
+                                Switch(
+                                    checked = smartIntents && canModel,
+                                    onCheckedChange = null,
+                                    enabled = canModel,
+                                )
+                            },
                         )
                     },
                 )

@@ -3,6 +3,9 @@ package com.openthinking.blankassistant.work
 import android.content.Context
 import android.net.Uri
 import com.openthinking.blankassistant.asr.Transcriber
+import com.openthinking.blankassistant.llm.Action
+import com.openthinking.blankassistant.llm.Brain
+import com.openthinking.blankassistant.llm.Intent as BrainIntent
 import com.openthinking.blankassistant.ocr.TextReader
 import com.openthinking.blankassistant.reminder.Reminders
 import com.openthinking.blankassistant.storage.AppSettings
@@ -10,7 +13,9 @@ import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.text.Intents
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.Semaphore
 
 /**
@@ -88,9 +93,21 @@ object Processor {
         }
     }
 
-    /** Hook for the on-device LLM when rule-based [Intents.find] finds nothing. */
-    @Suppress("UNUSED_PARAMETER")
-    private fun fallbackIntentFromModel(context: Context, transcript: String, now: Long, zone: ZoneId): Intents.Found? = null
+    /** Uses the on-device model when rule-based [Intents.find] finds nothing and the setting is on. */
+    private fun fallbackIntentFromModel(context: Context, transcript: String, now: Long, zone: ZoneId): Intents.Found? {
+        if (!AppSettings.smartIntents(context) || !Brain.available(context)) return null
+        return toFound(Brain.parse(context, transcript, ZonedDateTime.ofInstant(Instant.ofEpochMilli(now), zone)))
+    }
+
+    internal fun toFound(intent: BrainIntent?): Intents.Found? {
+        val parsed = intent ?: return null
+        val kind = when (parsed.action) {
+            Action.REMINDER, Action.EVENT -> Intents.Kind.REMINDER
+            Action.TODO -> Intents.Kind.TODO
+            Action.NOTE -> return null
+        }
+        return Intents.Found(kind, parsed.title, parsed.at)
+    }
 
     private fun <M : AutoCloseable> drain(
         lane: Semaphore,
