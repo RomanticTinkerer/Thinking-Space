@@ -6,28 +6,24 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
-import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import com.dot.gallery.R as EditorR
 import com.openthinking.blankassistant.R
-import com.openthinking.blankassistant.ui.DesignConfig
 import com.openthinking.blankassistant.ui.DesignLanguages
 import com.openthinking.blankassistant.ui.Face
-import com.openthinking.blankassistant.ui.appPrefs
-import com.openthinking.blankassistant.ui.wallpaperScheme
+import com.openthinking.blankassistant.ui.appColorScheme
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
  * Draws the picture that stands in for a note, link or voice memo, so those live in the same album as
- * screenshots and get search, pin, remind and share for free. Dark, with the wallpaper's accent on
- * Android 12+ (baseline purple before), set in Google Sans Flex.
+ * screenshots and get search, pin, remind and share for free. Dark, in the app theme's accent,
+ * set in Google Sans Flex.
  *
  * ponytail: very long text is cut off on the card (the full text is kept as the caption). A real note
  * item type is the upgrade if cards feel wrong.
@@ -143,21 +139,13 @@ object CardRenderer {
         return String.format(Locale.US, "%d:%02d", total / 60, total % 60)
     }
 
-    /** Same colour source as the app's theme: the wallpaper seed, then the system palette, then baseline. */
-    private class Palette(private val context: Context) {
-        private val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            appPrefs(context).getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC)
-        private val scheme = if (dynamic) wallpaperScheme(context, dark = true) else null
-        private fun pick(id: Int, fallback: Long, role: ColorScheme.() -> androidx.compose.ui.graphics.Color): Int = when {
-            scheme != null -> scheme.role().toArgb()
-            dynamic -> context.getColor(id)
-            else -> fallback.toInt()
-        }
-
-        val card = pick(android.R.color.system_accent1_900, 0xFF1D1B20) { onPrimaryFixed } // primary tone 10
-        val accent = pick(android.R.color.system_accent1_200, 0xFFD0BCFF) { primary }
-        val onAccent = pick(android.R.color.system_accent1_800, 0xFF381E72) { onPrimary }
-        val onCard = pick(android.R.color.system_neutral1_100, 0xFFE6E0E9) { onSurface }
-        val dim = pick(android.R.color.system_neutral2_300, 0xFFCAC4D0) { onSurfaceVariant }
+    /** The app's own theme colours ([appColorScheme]), so picked colours and named themes reach the cards too. */
+    private class Palette(context: Context) {
+        private val scheme = appColorScheme(context, dark = true)
+        val card = scheme.onPrimaryFixed.toArgb() // primary tone 10
+        val accent = scheme.primary.toArgb()
+        val onAccent = scheme.onPrimary.toArgb()
+        val onCard = scheme.onSurface.toArgb()
+        val dim = scheme.onSurfaceVariant.toArgb()
     }
 }

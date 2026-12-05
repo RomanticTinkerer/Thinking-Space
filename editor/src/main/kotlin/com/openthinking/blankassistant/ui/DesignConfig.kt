@@ -6,6 +6,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import com.materialkolor.PaletteStyle
 
 /*
  * The whole look of the app in plain data: corner sizes, the type scale and motion. A [DesignLanguage]
@@ -82,30 +83,83 @@ val LocalDesign = staticCompositionLocalOf { DesignLanguages.default }
 object DesignConfig {
     enum class ThemeMode(val label: String) { System("System"), Light("Light"), Dark("Dark") }
 
+    /** Contrast levels from the Material colour spec. */
+    enum class Contrast(val label: String, val level: Double) { Standard("Standard", 0.0), Medium("Medium", 0.5), High("High", 1.0) }
+
+    /** The palette styles offered in Settings, the same five Android uses for wallpaper themes. */
+    val STYLES = listOf(
+        PaletteStyle.TonalSpot to "Tonal spot",
+        PaletteStyle.Expressive to "Expressive",
+        PaletteStyle.Vibrant to "Vibrant",
+        PaletteStyle.Monochrome to "Monochrome",
+        PaletteStyle.FruitSalad to "Fruit salad",
+    )
+
+    /** Seed when the wallpaper gives no colour (Android 11, some live wallpapers) or none is picked. M3 baseline purple. */
+    const val BRAND_SEED = 0xFF6750A4.toInt()
+
     const val DEFAULT_DYNAMIC = true
     val DEFAULT_MODE = ThemeMode.System
     const val DEFAULT_PURE_BLACK = false
 
+    /** True means the seed comes from the wallpaper. Older versions called this "Wallpaper colours". */
     const val KEY_DYNAMIC = "dynamic_color"
     const val KEY_MODE = "theme_mode"
     const val KEY_PURE_BLACK = "pure_black"
     const val KEY_LANGUAGE = "design_language"
+    const val KEY_SEED = "theme_seed"
+    const val KEY_STYLE = "palette_style"
+    const val KEY_CONTRAST = "theme_contrast"
+    const val KEY_PRESET = "theme_preset"
+    /** Four ARGB ints, comma separated: background, primary, secondary, tertiary. */
+    const val KEY_CUSTOM = "custom_palette"
 }
 
 /** The choices the user can change in Settings. Stored in the "app" preferences. */
 data class DesignSettings(
-    val dynamic: Boolean = DesignConfig.DEFAULT_DYNAMIC,
     val mode: DesignConfig.ThemeMode = DesignConfig.DEFAULT_MODE,
     val pureBlack: Boolean = DesignConfig.DEFAULT_PURE_BLACK,
     val language: DesignLanguage = DesignLanguages.default,
+    /** ARGB seed colour. Null means the wallpaper's own colour (brand purple when it has none). */
+    val seed: Int? = null,
+    val style: PaletteStyle = PaletteStyle.TonalSpot,
+    val contrast: DesignConfig.Contrast = DesignConfig.Contrast.Standard,
+    /** A named theme like Catppuccin Mocha. It replaces the seed engine while set. */
+    val preset: ThemePreset? = null,
+    /** The user's own palette, used when [preset] is Custom. Kept while other themes are tried. */
+    val custom: CustomPalette? = null,
 ) {
+    fun write(p: SharedPreferences) {
+        p.edit()
+            .putString(DesignConfig.KEY_MODE, mode.name)
+            .putBoolean(DesignConfig.KEY_PURE_BLACK, pureBlack)
+            .putString(DesignConfig.KEY_LANGUAGE, language.id)
+            .putBoolean(DesignConfig.KEY_DYNAMIC, seed == null)
+            .putInt(DesignConfig.KEY_SEED, seed ?: DesignConfig.BRAND_SEED)
+            .putString(DesignConfig.KEY_STYLE, style.name)
+            .putString(DesignConfig.KEY_CONTRAST, contrast.name)
+            .putString(DesignConfig.KEY_PRESET, preset?.name)
+            .putString(DesignConfig.KEY_CUSTOM, custom?.run { "$background,$primary,$secondary,$tertiary" })
+            .apply()
+    }
+
     companion object {
+        /** Unknown stored names fall back to the defaults. */
         fun read(p: SharedPreferences) = DesignSettings(
-            dynamic = p.getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC),
             mode = DesignConfig.ThemeMode.entries.firstOrNull { it.name == p.getString(DesignConfig.KEY_MODE, null) }
                 ?: DesignConfig.DEFAULT_MODE,
             pureBlack = p.getBoolean(DesignConfig.KEY_PURE_BLACK, DesignConfig.DEFAULT_PURE_BLACK),
             language = DesignLanguages.byId(p.getString(DesignConfig.KEY_LANGUAGE, null)),
+            // Turning "Wallpaper colours" off used to mean the baseline purple, which is what BRAND_SEED gives.
+            seed = if (p.getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC)) null
+            else p.getInt(DesignConfig.KEY_SEED, DesignConfig.BRAND_SEED),
+            style = DesignConfig.STYLES.firstOrNull { it.first.name == p.getString(DesignConfig.KEY_STYLE, null) }?.first
+                ?: PaletteStyle.TonalSpot,
+            contrast = DesignConfig.Contrast.entries.firstOrNull { it.name == p.getString(DesignConfig.KEY_CONTRAST, null) }
+                ?: DesignConfig.Contrast.Standard,
+            preset = ThemePreset.entries.firstOrNull { it.name == p.getString(DesignConfig.KEY_PRESET, null) },
+            custom = p.getString(DesignConfig.KEY_CUSTOM, null)?.split(',')?.mapNotNull { it.toIntOrNull() }
+                ?.takeIf { it.size == 4 }?.let { CustomPalette(it[0], it[1], it[2], it[3]) },
         )
     }
 }
