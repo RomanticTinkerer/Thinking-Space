@@ -219,6 +219,10 @@ class AssistSession(sessionContext: Context) :
     /** Reads the text in the capture in the background, once the opening animation is done (it would make it stutter). */
     private fun readText(shot: Bitmap) {
         ocrJob?.cancel()
+        if (!AppSettings.textInImages(context)) return overlay.setTextState(TextState.OFF)
+        val buttons = AppSettings.smartButtons(context)
+        val dates = AppSettings.datesAndEvents(context)
+        val moves = AppSettings.movedTimes(context)
         ocrJob = uiScope.launch {
             delay(OCR_DELAY_MS)
             var actions = emptyList<TextAction>()
@@ -228,7 +232,10 @@ class AssistSession(sessionContext: Context) :
                 // The system may hand over a hardware bitmap, whose pixels cannot be read.
                 val readable = if (shot.config == Bitmap.Config.HARDWARE) shot.copy(Bitmap.Config.ARGB_8888, false) else shot
                 readable?.let { TextReader(context).use { reader -> reader.read(it) } }
-                    ?.also { actions = TextActions.find(context, it); found = findMove(it, self) }
+                    ?.also {
+                        if (buttons) actions = TextActions.find(context, it)
+                        if (moves) found = findMove(it, self)
+                    }
             }
             if (text == null) { // could not even read the pixels; stays unknown, so the gallery scans it later
                 overlay.setTextState(TextState.NONE)
@@ -238,7 +245,7 @@ class AssistSession(sessionContext: Context) :
             move = found
             found?.let { overlay.setMove(context.getString(R.string.chip_move, it.title(), it.whenText())) }
             ocrText = text
-            events = EventParser.parse(text)
+            events = if (dates) EventParser.parse(text) else emptyList()
             event = events.firstOrNull { it.end >= System.currentTimeMillis() } ?: events.firstOrNull()
             overlay.setTextState(if (text.isBlank()) TextState.NONE else TextState.READY)
             event?.let {

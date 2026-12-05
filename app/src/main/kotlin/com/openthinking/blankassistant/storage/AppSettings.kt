@@ -18,6 +18,12 @@ object AppSettings {
     const val QUIET_END = "quiet_end"
     const val POWER_VOICE = "power_voice"
     const val SMART_INTENTS = "smart_voice_intents"
+    const val FEAT_TEXT = "feat_text"
+    const val FEAT_BUTTONS = "feat_buttons"
+    const val FEAT_DATES = "feat_dates"
+    const val FEAT_MOVES = "feat_moves"
+    const val FEAT_TODOS = "feat_todos"
+    const val FEAT_TODAY = "feat_today"
 
     private const val VOICE_INTENTS_PREFS = "voice_intents"
 
@@ -60,6 +66,26 @@ object AppSettings {
     /** Uses the built-in model when rules miss a reminder in a voice note. On by default. */
     fun smartIntents(context: Context): Boolean = prefs(context).getBoolean(SMART_INTENTS, true)
     fun setSmartIntents(context: Context, enabled: Boolean) = prefs(context).edit().putBoolean(SMART_INTENTS, enabled).apply()
+
+    // Feature switches, all on by default. Off stops the work where it starts, not just what shows.
+
+    /** Reading the words in screenshots and PDFs. Text read before stays and stays searchable. */
+    fun textInImages(context: Context) = prefs(context).getBoolean(FEAT_TEXT, true)
+
+    /** Link, phone, email, contact, WhatsApp and UPI buttons from the text. */
+    fun smartButtons(context: Context) = prefs(context).getBoolean(FEAT_BUTTONS, true)
+
+    /** Dates and events in the text: event chips, Add to calendar, and Remind me for an event. */
+    fun datesAndEvents(context: Context) = prefs(context).getBoolean(FEAT_DATES, true)
+
+    /** The "Move X to 4:30" offer when a memory says another one's time changed. */
+    fun movedTimes(context: Context) = prefs(context).getBoolean(FEAT_MOVES, true)
+
+    /** To-do suggestions, waiting-on items and payment requests from screenshot text. */
+    fun todoSuggestions(context: Context) = prefs(context).getBoolean(FEAT_TODOS, true)
+
+    /** The Today strip at the top of the gallery. */
+    fun todayStrip(context: Context) = prefs(context).getBoolean(FEAT_TODAY, true)
 
     /** Marks a voice note recorded via hold-power or MemoActivity so intent checks run once when transcribed. */
     fun markVoiceMemo(context: Context, base: String) {

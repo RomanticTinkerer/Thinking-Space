@@ -211,6 +211,7 @@ class GalleryActivity : ComponentActivity() {
     private var untranscribed by mutableIntStateOf(0)
     private var noteOpen by mutableStateOf(false)
     private var groupByApp by mutableStateOf(true)
+    private var todayStrip by mutableStateOf(true)
     private var layout by mutableStateOf(GalleryLayout.Staggered)
     private var byDeadline by mutableStateOf(false)
     // A delete waiting for its Undo snackbar to run out. Hidden from the list until it is committed.
@@ -248,6 +249,7 @@ class GalleryActivity : ComponentActivity() {
                         AppSettings.prefs(this).edit().putString(AppSettings.LAYOUT, it.name).apply()
                     },
                     groupByApp = groupByApp,
+                    todayStrip = todayStrip,
                     byDeadline = byDeadline,
                     onByDeadline = {
                         byDeadline = it
@@ -315,6 +317,8 @@ class GalleryActivity : ComponentActivity() {
         super.onResume()
         isDefault = isDefaultAssistant(this)
         groupByApp = AppSettings.groupByApp(this)
+        todayStrip = AppSettings.todayStrip(this)
+        todosFromImages = AppSettings.todoSuggestions(this) // before reload, which splits the to-dos
         thumbs.evictAll()
         io.execute(::reload)
     }
@@ -450,7 +454,7 @@ class GalleryActivity : ComponentActivity() {
     private fun scanText(list: List<Shot>) {
         val meta = MemoryMeta(this)
         val todo = list.filter { meta.ocr(it.baseName) == null }
-        if (todo.isEmpty() || !scanning.compareAndSet(false, true)) return
+        if (todo.isEmpty() || !AppSettings.textInImages(this) || !scanning.compareAndSet(false, true)) return
         runOnUiThread { unscanned = todo.size }
         ocrIo.execute {
             try {
@@ -561,9 +565,12 @@ internal var deleteHandoff: Uri? = null
 /** Selected memories waiting for the system document picker to return a destination Uri. */
 private var exportHandoff: List<Shot> = emptyList()
 
+/** Off in Settings: screenshot text gives no to-do suggestions, waiting-on items or payment requests. Set on resume. */
+private var todosFromImages = true
+
 /** Same split as the viewer: the user's own words are to-dos, screenshot-only ones wait as suggestions until added or hidden. */
 private fun Shot.withTodos(): Shot {
-    val split = Todos.split(listOf(caption, transcript), ocrText)
+    val split = Todos.split(listOf(caption, transcript), if (todosFromImages) ocrText else "")
     val hidden = (keptTodos + dismissedTodos).map { it.lowercase() }.toSet()
     return copy(
         todos = (split.direct + keptTodos).distinct(),
@@ -605,6 +612,7 @@ private fun GalleryScreen(
     layout: GalleryLayout,
     onLayout: (GalleryLayout) -> Unit,
     groupByApp: Boolean,
+    todayStrip: Boolean,
     byDeadline: Boolean,
     onByDeadline: (Boolean) -> Unit,
     onNoteOpen: (Boolean) -> Unit,
@@ -635,7 +643,8 @@ private fun GalleryScreen(
         buildMap<Pair<String, String>, Long> { shots.orEmpty().forEach { s -> s.todos.forEach { item -> Todos.due(item, now, zone)?.let { put(s.baseName to item, it) } } } }
     }
     val fallbackTitle = stringResource(R.string.today_fallback_title)
-    val agenda = remember(shots, dues) {
+    val agenda = remember(shots, dues, todayStrip) {
+        if (!todayStrip) return@remember null
         val all = shots.orEmpty()
         Agendas.build(
             reminders = all.filter { it.remindAt > 0 }.map { s ->
@@ -905,7 +914,7 @@ private fun GalleryScreen(
                             )
                         }
                         if (!isDefault) DefaultBanner(onSetDefault)
-                        TodayStrip(agenda) { e -> shots.firstOrNull { it.baseName == e.base }?.let(onOpen) }
+                        if (agenda != null) TodayStrip(agenda) { e -> shots.firstOrNull { it.baseName == e.base }?.let(onOpen) }
                         TextField(
                             value = query,
                             onValueChange = { query = it },

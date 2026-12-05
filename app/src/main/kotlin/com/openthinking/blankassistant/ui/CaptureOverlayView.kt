@@ -86,7 +86,7 @@ class CaptureOverlayView(
     enum class NoteState { NONE, RECORDING, RECORDED }
 
     /** Whether the text in the screenshot has been read yet (it takes a moment after the capture). */
-    enum class TextState { READING, READY, NONE }
+    enum class TextState { READING, READY, NONE, OFF }
 
     private val density = resources.displayMetrics.density
     private fun dp(value: Float): Float = value * density
@@ -738,9 +738,10 @@ class CaptureOverlayView(
         val label = when (state) {
             TextState.READING -> R.string.chip_reading
             TextState.READY -> R.string.chip_copy
-            TextState.NONE -> R.string.chip_no_text
+            TextState.NONE, TextState.OFF -> R.string.chip_no_text
         }
         copyChip.show(R.drawable.ic_copy, context.getString(label), false)
+        copyChip.visibility = if (state == TextState.OFF) GONE else VISIBLE // "Text in images" is off in Settings
         copyChip.isEnabled = state == TextState.READY && !busy
         textReady = state == TextState.READY
     }

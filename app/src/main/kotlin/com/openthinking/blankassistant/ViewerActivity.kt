@@ -522,7 +522,7 @@ class ViewerActivity : ComponentActivity() {
      * (the editor changes the image in place, so the saved text can go stale; "Read again" fixes that).
      */
     private fun readText(force: Boolean) {
-        if (ocrBusy || base.isEmpty() || (!force && ocrText != null)) return
+        if (ocrBusy || base.isEmpty() || (!force && ocrText != null) || !AppSettings.textInImages(this)) return
         ocrBusy = true
         val name = base
         val paper = pdf
@@ -700,8 +700,15 @@ private fun ViewerScreen(
     var zoom by remember { mutableStateOf(false) }
     var addingTag by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val events = remember(ocrText) { ocrText?.let(EventParser::parse).orEmpty() }
+    // Feature switches from Settings, read once per screen. Off means the work is skipped, not just hidden.
+    val readsText = remember { AppSettings.textInImages(context) }
+    val dates = remember { AppSettings.datesAndEvents(context) }
+    val buttons = remember { AppSettings.smartButtons(context) }
+    val moves = remember { AppSettings.movedTimes(context) }
+    val todosFromImages = remember { AppSettings.todoSuggestions(context) }
+    val events = remember(ocrText) { ocrText?.takeIf { dates }?.let(EventParser::parse).orEmpty() }
     val actions by produceState(emptyList<TextAction>(), ocrText) {
+        if (!buttons) return@produceState
         value = withContext(Dispatchers.Default) { ocrText?.let { TextActions.find(context, it) }.orEmpty() }
     }
     // "pickup moved to 4:30" here may be about another memory's reminder; offer to move it, only on a tap.
@@ -709,7 +716,7 @@ private fun ViewerScreen(
     val scope = rememberCoroutineScope()
     val move by produceState<Move?>(null, base, caption, ocrText) {
         value = null
-        if (base.isEmpty()) return@produceState
+        if (base.isEmpty() || !moves) return@produceState
         delay(500) // the caption changes per keystroke; wait for a pause
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -873,7 +880,7 @@ private fun ViewerScreen(
                 }
                 // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
                 val split = remember(caption, ocrText, transcript) {
-                    Todos.split(listOf(caption, transcript.orEmpty()), ocrText.orEmpty())
+                    Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
                 }
                 val checklistItems = remember(split.direct, keptTodos) { (split.direct + keptTodos).distinct() }
                 val suggestedItems = remember(split.suggested, dismissedTodos, keptTodos) {
@@ -971,14 +978,18 @@ private fun ViewerScreen(
                                         onClick = { shareMenu = false; onShare() },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.share_blurred)) },
+                                        // With "Text in images" off nothing was read ahead, so it reads the image now.
+                                        text = { Text(stringResource(if (readsText) R.string.share_blurred else R.string.share_blurred_slow)) },
                                         leadingIcon = { Icon(Icons.Rounded.BlurOn, contentDescription = null) },
                                         onClick = { shareMenu = false; onShareBlurred() },
                                     )
                                 }
                             }
-                            IconButton(onClick = { showText = true; onReadText(false) }) {
-                                Icon(Icons.Rounded.TextFields, contentDescription = "Show text in image")
+                            // Off in Settings and never read: there is nothing to show.
+                            if (readsText || ocrText != null) {
+                                IconButton(onClick = { showText = true; onReadText(false) }) {
+                                    Icon(Icons.Rounded.TextFields, contentDescription = "Show text in image")
+                                }
                             }
                             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                         }
@@ -1010,7 +1021,7 @@ private fun ViewerScreen(
             onDismiss = { addingTag = false },
         )
     }
-    if (showText) TextSheet(ocrText, ocrBusy, onReadAgain = { onReadText(true) }, onDismiss = { showText = false })
+    if (showText) TextSheet(ocrText, ocrBusy, onReadAgain = if (readsText) ({ onReadText(true) }) else null, onDismiss = { showText = false })
     if (showTranscript) {
         TextSheet(
             text = transcript,
@@ -1102,7 +1113,7 @@ private fun TagDialog(suggestions: List<Pair<String, Int>>, onAdd: (String, Int)
 private fun TextSheet(
     text: String?,
     busy: Boolean,
-    onReadAgain: () -> Unit,
+    onReadAgain: (() -> Unit)?, // null hides "Read again"
     onDismiss: () -> Unit,
     title: String = "Text in this image",
     busyLabel: String = "Reading\u2026",
@@ -1147,7 +1158,7 @@ private fun TextSheet(
                         Text("Copy", modifier = Modifier.padding(start = 8.dp))
                     }
                 }
-                TextButton(onClick = onReadAgain, enabled = !busy) { Text(retryLabel) }
+                if (onReadAgain != null) TextButton(onClick = onReadAgain, enabled = !busy) { Text(retryLabel) }
             }
         }
     }

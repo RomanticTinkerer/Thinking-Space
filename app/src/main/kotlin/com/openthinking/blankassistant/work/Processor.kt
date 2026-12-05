@@ -27,7 +27,7 @@ import java.util.concurrent.Semaphore
  * anything that got done meanwhile (by the capture session, or by another caller that held the lane first).
  * [step] hears about every item: its text (null if it could not be read) and how many are left.
  * They return false if they gave up early ([stop] said so, or the lane was busy and [wait] was false),
- * true when the list is done.
+ * true when the list is done. With "Text in images" off in Settings, [readText] reads nothing and says it is done.
  */
 object Processor {
     private val ocrLane = Semaphore(1)
@@ -39,6 +39,7 @@ object Processor {
         stop: () -> Boolean,
         step: (Shot, String?, Int) -> Unit = { _, _, _ -> },
     ): Boolean {
+        if (!AppSettings.textInImages(context)) return true
         val meta = MemoryMeta(context)
         return drain(ocrLane, wait, list, stop, step, { meta.ocr(it.baseName) }, { TextReader(context).takeIf { it.loaded } }) { reader, shot ->
             // A screenshot we could not decode stays unscanned and is retried next time.

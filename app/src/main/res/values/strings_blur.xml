@@ -2,6 +2,7 @@
 <resources>
     <string name="share_plain">Share</string>
     <string name="share_blurred">Share with details blurred</string>
+    <string name="share_blurred_slow">Share with details blurred (takes a moment)</string>
     <string name="blur_busy">Finding details to blur…</string>
     <string name="blur_none">Nothing to blur found</string>
     <string name="blur_unread">Couldn\'t read the text in this image, so nothing is blurred</string>

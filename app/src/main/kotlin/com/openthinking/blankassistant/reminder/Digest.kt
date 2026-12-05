@@ -76,10 +76,11 @@ object Digest {
         val reminders = ArrayList<Entry>()
         val todos = ArrayList<Entry>()
         val handled = HashSet<String>()
+        val fromImages = AppSettings.todoSuggestions(context)
         for ((base, m) in rows) {
             if (base !in live) continue
             val caption = m.caption.orEmpty()
-            val items = (Todos.split(listOf(caption, m.transcript.orEmpty()), m.ocr.orEmpty()).direct + m.kept).distinct()
+            val items = (Todos.split(listOf(caption, m.transcript.orEmpty()), if (fromImages) m.ocr.orEmpty() else "").direct + m.kept).distinct()
             if (m.remindAt > 0) {
                 val title = Titles.of(caption, m.ocr) ?: items.firstOrNull() ?: fallback
                 reminders += Entry(base, title, m.remindAt, Kind.REMINDER)

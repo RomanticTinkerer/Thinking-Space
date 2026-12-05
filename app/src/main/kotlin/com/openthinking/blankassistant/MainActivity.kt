@@ -54,6 +54,10 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -347,7 +351,7 @@ private fun SettingsScreen(
     var dynamic by remember { mutableStateOf(prefs.getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC)) }
     var mode by remember { mutableStateOf(DesignSettings.read(prefs).mode) }
     var pureBlack by remember { mutableStateOf(prefs.getBoolean(DesignConfig.KEY_PURE_BLACK, DesignConfig.DEFAULT_PURE_BLACK)) }
-    var rescanned by remember { mutableStateOf(false) }
+    var rescanNote by remember { mutableStateOf<String?>(null) }
     var groupByApp by remember { mutableStateOf(AppSettings.groupByApp(context)) }
     var hideStatusBar by remember { mutableStateOf(AppSettings.hideStatusBar(context)) }
     var cropOutline by remember { mutableStateOf(AppSettings.cropOutline(context)) }
@@ -483,6 +487,79 @@ private fun SettingsScreen(
             }
             item {
                 Section(
+                    "Features",
+                    {
+                        FeatureRow(
+                            Icons.Rounded.TextFields, "Text in images", AppSettings.FEAT_TEXT,
+                            "Reads the words in your screenshots and PDFs so you can search them. Off: faster saves, nothing new is read.",
+                        )
+                    },
+                    {
+                        FeatureRow(
+                            Icons.Rounded.Link, "Smart buttons", AppSettings.FEAT_BUTTONS,
+                            "Buttons for links, phone numbers, emails, contacts, WhatsApp and UPI found in the text. Off: no buttons.",
+                        )
+                    },
+                    {
+                        FeatureRow(
+                            Icons.Rounded.Event, "Dates and events", AppSettings.FEAT_DATES,
+                            "Spots dates and times in the text so you can add them to your calendar or set a reminder. Off: no event prompts.",
+                        )
+                    },
+                    {
+                        FeatureRow(
+                            Icons.Rounded.Update, "Moved times", AppSettings.FEAT_MOVES,
+                            "Offers to move a reminder when a new memory says its time changed. Off: no offers.",
+                        )
+                    },
+                    {
+                        FeatureRow(
+                            Icons.Rounded.Checklist, "To-do suggestions from screenshots", AppSettings.FEAT_TODOS,
+                            "Suggests to-dos, waiting-on items and payments found in screenshot text. Off: only to-dos from your own notes.",
+                        )
+                    },
+                    {
+                        FeatureRow(
+                            Icons.Rounded.Today, "Today strip", AppSettings.FEAT_TODAY,
+                            "Shows what is due today at the top of the gallery. Off: hidden, and nothing is worked out for it.",
+                        )
+                    },
+                    {
+                        SettingRow(
+                            Icons.Rounded.Mic, "Write voice notes out as text",
+                            "Runs on your phone, English only, so voice notes are searchable. Off: notes stay audio only.",
+                            onClick = { transcribe = !transcribe; prefs.edit().putBoolean(Transcriber.PREF_KEY, transcribe).apply() },
+                            trailing = { Switch(checked = transcribe, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        val canModel = transcribe && hasBrain
+                        SettingRow(
+                            Icons.Rounded.AutoAwesome, "Suggest reminders from voice notes",
+                            when {
+                                !hasBrain -> "Built-in model is missing from this build."
+                                !transcribe -> "Turn on writing voice notes out as text first."
+                                else -> "Uses a small built-in model when plain rules miss a reminder. Runs on your phone."
+                            },
+                            onClick = if (canModel) {
+                                {
+                                    smartIntents = !smartIntents
+                                    AppSettings.setSmartIntents(context, smartIntents)
+                                }
+                            } else null,
+                            trailing = {
+                                Switch(
+                                    checked = smartIntents && canModel,
+                                    onCheckedChange = null,
+                                    enabled = canModel,
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+            item {
+                Section(
                     "Morning summary",
                     {
                         SettingRow(
@@ -586,8 +663,14 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.TextFields, "Read all screenshots again",
-                            if (rescanned) "Done. Open the gallery and it starts reading." else "Clears the saved text. Every screenshot is read again when you open the gallery.",
-                            onClick = { onRescan(); rescanned = true },
+                            rescanNote ?: "Clears the saved text. Every screenshot is read again when you open the gallery.",
+                            onClick = {
+                                // With "Text in images" off nothing would read it back, so the saved text would just be lost.
+                                rescanNote = if (AppSettings.textInImages(context)) {
+                                    onRescan()
+                                    "Done. Open the gallery and it starts reading."
+                                } else "Turn on Text in images first, or the saved text would be lost."
+                            },
                             trailing = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                         )
                     },
@@ -617,43 +700,6 @@ private fun SettingsScreen(
                                     AppSettings.setCalendarId(context, -1L)
                                 }
                             } else null,
-                        )
-                    },
-                )
-            }
-            item {
-                Section(
-                    "Voice notes",
-                    {
-                        SettingRow(
-                            Icons.Rounded.Mic, "Write voice notes out as text",
-                            "Runs on your phone, English only. Makes voice notes searchable.",
-                            onClick = { transcribe = !transcribe; prefs.edit().putBoolean(Transcriber.PREF_KEY, transcribe).apply() },
-                            trailing = { Switch(checked = transcribe, onCheckedChange = null) },
-                        )
-                    },
-                    {
-                        val canModel = transcribe && hasBrain
-                        SettingRow(
-                            Icons.Rounded.AutoAwesome, "Suggest reminders from voice notes",
-                            when {
-                                !hasBrain -> "Built-in model is missing from this build."
-                                !transcribe -> "Turn on writing voice notes out as text first."
-                                else -> "Uses a small built-in model when plain rules miss a reminder. Runs on your phone."
-                            },
-                            onClick = if (canModel) {
-                                {
-                                    smartIntents = !smartIntents
-                                    AppSettings.setSmartIntents(context, smartIntents)
-                                }
-                            } else null,
-                            trailing = {
-                                Switch(
-                                    checked = smartIntents && canModel,
-                                    onCheckedChange = null,
-                                    enabled = canModel,
-                                )
-                            },
                         )
                     },
                 )
@@ -855,6 +901,18 @@ private fun Section(title: String, vararg rows: @Composable () -> Unit) {
             ) { row() }
         }
     }
+}
+
+/** A feature switch from [AppSettings], on by default. */
+@Composable
+private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: String) {
+    val prefs = appPrefs(LocalContext.current)
+    var on by remember { mutableStateOf(prefs.getBoolean(key, true)) }
+    SettingRow(
+        icon, title, subtitle,
+        onClick = { on = !on; prefs.edit().putBoolean(key, on).apply() },
+        trailing = { Switch(checked = on, onCheckedChange = null) },
+    )
 }
 
 @Composable
