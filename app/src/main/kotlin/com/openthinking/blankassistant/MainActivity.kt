@@ -83,6 +83,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -197,7 +198,8 @@ class MainActivity : ComponentActivity() {
                         createBackupDoc.launch("ThinkingSpace-$today.tsbackup")
                     },
                     onStartRestore = { openBackupDoc.launch(arrayOf("*/*", "application/octet-stream")) },
-                    onRescan = { MemoryMeta(this).clearOcr() },
+                    // Clearing every row's OCR also rewrites the full-text index for each one, so not on the main thread.
+                    onRescan = { lifecycleScope.launch(Dispatchers.IO) { MemoryMeta(this@MainActivity).clearOcr() } },
                     onOpen = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } },
                 )
 
@@ -375,8 +377,9 @@ private fun SettingsScreen(
     } else if (rememberedCalendarId == -1L) {
         "Ask next time"
     } else {
-        val info = remember(rememberedCalendarId) {
-            runCatching {
+        // A query into the calendar provider (another process), so off the main thread.
+        val info by produceState<String?>(null, rememberedCalendarId) {
+            value = withContext(Dispatchers.IO) { runCatching {
                 context.contentResolver.query(
                     CalendarContract.Calendars.CONTENT_URI,
                     arrayOf(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.ACCOUNT_NAME),
@@ -390,7 +393,7 @@ private fun SettingsScreen(
                         if (account.isNotEmpty()) "$name ($account)" else name
                     } else null
                 }
-            }.getOrNull()
+            }.getOrNull() }
         }
         info ?: "Ask next time"
     }

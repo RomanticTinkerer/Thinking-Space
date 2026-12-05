@@ -141,6 +141,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.launch
 import com.openthinking.blankassistant.text.TextAction
 import com.openthinking.blankassistant.text.TextActions
+import com.openthinking.blankassistant.text.Split
 import com.openthinking.blankassistant.text.Todos
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.text.style.TextDecoration
@@ -192,6 +193,8 @@ import java.io.File
 class ViewerActivity : ComponentActivity() {
 
     private val io = Executors.newSingleThreadExecutor()
+    // Small database writes from taps and typing, in order. Drained on destroy (never shutdownNow) so none is lost.
+    private val metaIo = Executors.newSingleThreadExecutor()
     private val ocrIo = Executors.newSingleThreadExecutor() // OCR takes seconds; keep it off [io]
     private lateinit var uri: Uri
     private lateinit var player: NotePlayer
@@ -263,17 +266,28 @@ class ViewerActivity : ComponentActivity() {
                     onTranscribe = ::transcribe,
                     doneTodos = doneTodos,
                     onTodo = { item, done ->
-                        if (base.isNotEmpty()) meta.setTodoDone(base, item, done)
-                        TodayWidget.refresh(this@ViewerActivity)
+                        val name = base
+                        metaIo.execute {
+                            if (name.isNotEmpty()) meta.setTodoDone(name, item, done)
+                            TodayWidget.refresh(this@ViewerActivity)
+                        }
                         doneTodos = if (done) doneTodos + item else doneTodos - item
                     },
                     keptTodos = keptTodos,
                     dismissedTodos = dismissedTodos,
                     onTodoState = { item, state ->
                         if (base.isNotEmpty()) {
-                            meta.setTodoState(base, item, state)
-                            keptTodos = meta.keptTodos(base)
-                            dismissedTodos = meta.dismissedTodos(base)
+                            val name = base
+                            metaIo.execute {
+                                meta.setTodoState(name, item, state)
+                                val kept = meta.keptTodos(name)
+                                val dismissed = meta.dismissedTodos(name)
+                                runOnUiThread {
+                                    if (name != base) return@runOnUiThread
+                                    keptTodos = kept
+                                    dismissedTodos = dismissed
+                                }
+                            }
                         } else {
                             when (state) {
                                 MemoryMeta.STATE_KEPT -> {
@@ -297,13 +311,17 @@ class ViewerActivity : ComponentActivity() {
                     onRemoveTag = { name -> editTags { meta.removeTag(it, name) } },
                     onReadText = ::readText,
                     onBack = ::finish,
+                    // Saved on metaIo, in order: each keystroke rewrote the row and its full-text index on the main thread.
                     onCaption = {
                         caption = it
-                        if (base.isNotEmpty()) meta.setCaption(base, it)
+                        val name = base
+                        if (name.isNotEmpty()) metaIo.execute { meta.setCaption(name, it) }
                     },
                     onPin = {
                         pinned = !pinned
-                        if (base.isNotEmpty()) meta.setPinned(base, pinned)
+                        val name = base
+                        val pin = pinned
+                        if (name.isNotEmpty()) metaIo.execute { meta.setPinned(name, pin) }
                     },
                     // A new note is saved to the public Recordings folder, so a vaulted memory gets none.
                     onRecordNote = if (vaulted) null else {
@@ -450,6 +468,7 @@ class ViewerActivity : ComponentActivity() {
     override fun onDestroy() {
         if (::player.isInitialized) player.release()
         io.shutdownNow()
+        metaIo.shutdown()
         ocrIo.shutdownNow()
         asrIo.shutdownNow()
         super.onDestroy()
@@ -706,7 +725,9 @@ private fun ViewerScreen(
     val buttons = remember { AppSettings.smartButtons(context) }
     val moves = remember { AppSettings.movedTimes(context) }
     val todosFromImages = remember { AppSettings.todoSuggestions(context) }
-    val events = remember(ocrText) { ocrText?.takeIf { dates }?.let(EventParser::parse).orEmpty() }
+    val events by produceState(emptyList<CalendarEvent>(), ocrText) {
+        value = withContext(Dispatchers.Default) { ocrText?.takeIf { dates }?.let(EventParser::parse).orEmpty() }
+    }
     val actions by produceState(emptyList<TextAction>(), ocrText) {
         if (!buttons) return@produceState
         value = withContext(Dispatchers.Default) { ocrText?.let { TextActions.find(context, it) }.orEmpty() }
@@ -879,8 +900,11 @@ private fun ViewerScreen(
                     }
                 }
                 // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
-                val split = remember(caption, ocrText, transcript) {
-                    Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
+                // Off the main thread: caption changes on every keystroke, and this scans the whole screenshot text.
+                val split by produceState(Split(emptyList(), emptyList()), caption, ocrText, transcript) {
+                    value = withContext(Dispatchers.Default) {
+                        Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
+                    }
                 }
                 val checklistItems = remember(split.direct, keptTodos) { (split.direct + keptTodos).distinct() }
                 val suggestedItems = remember(split.suggested, dismissedTodos, keptTodos) {

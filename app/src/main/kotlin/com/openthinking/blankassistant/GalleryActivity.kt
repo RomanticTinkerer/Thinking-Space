@@ -198,7 +198,6 @@ class GalleryActivity : ComponentActivity() {
 
     private val role = AssistantRoleLauncher(this)
     private val io = Executors.newSingleThreadExecutor()
-    private val thumbs = LruCache<Uri, ImageBitmap>(80)
     private val ocrIo = Executors.newSingleThreadExecutor()
     private val scanning = AtomicBoolean(false)
     private val asrIo = Executors.newSingleThreadExecutor() // speech to text is slow and heavy; its own lane
@@ -275,17 +274,21 @@ class GalleryActivity : ComponentActivity() {
                     pendingDeleteCount = pendingDelete.size,
                     deleteTick = deleteTick,
                     onPin = { chosen, pin ->
-                        val meta = MemoryMeta(this)
-                        chosen.forEach { meta.setPinned(it.baseName, pin) }
-                        io.execute(::reload)
+                        io.execute {
+                            val meta = MemoryMeta(this)
+                            chosen.forEach { meta.setPinned(it.baseName, pin) }
+                            reload()
+                        }
                     },
                     onExportZip = { startExport(it, isPdf = false) },
                     onExportPdf = { startExport(it, isPdf = true) },
                     onSetDefault = role::launch,
                     onSetup = { startActivity(Intent(this, MainActivity::class.java)) },
                     onTodo = { shot, item, done ->
-                        MemoryMeta(this).setTodoDone(shot.baseName, item, done)
-                        TodayWidget.refresh(this)
+                        io.execute {
+                            MemoryMeta(this).setTodoDone(shot.baseName, item, done)
+                            TodayWidget.refresh(this)
+                        }
                         shots = shots?.map {
                             if (it.baseName == shot.baseName) it.copy(doneTodos = if (done) it.doneTodos + item else it.doneTodos - item) else it
                         }
@@ -498,6 +501,7 @@ class GalleryActivity : ComponentActivity() {
 
     override fun onDestroy() {
         io.shutdown() // queued work (a committed delete) still runs
+        thumbs.evictAll()
         ocrIo.shutdownNow()
         asrIo.shutdownNow()
         super.onDestroy()
@@ -513,6 +517,12 @@ class GalleryActivity : ComponentActivity() {
             .getOrNull()?.also { thumbs.put(uri, it) }
     }
 }
+
+/**
+ * Decoded thumbnails, shared by the cards so one scrolled back into view starts with its picture instead of
+ * a blank frame and a fade. Emptied on resume (the editor overwrites files in place) and on destroy.
+ */
+private val thumbs = LruCache<Uri, ImageBitmap>(80)
 
 internal const val EXTRA_NEW_NOTE = "new_note"
 private const val PREF_TODO_BY_DEADLINE = "todo_by_deadline"
@@ -636,29 +646,32 @@ private fun GalleryScreen(
 ) {
     var section by rememberSaveable { mutableStateOf(Section.Memories) }
     val openTodos = shots.orEmpty().sumOf { s -> s.todos.count { it !in s.doneTodos } }
-    // When each to-do is due by its own words (base to item), worked out once per list change since it runs the date parser.
+    // When each to-do is due by its own words (base to item) and the Today strip, worked out once per list change.
+    // Off the main thread: shots changes once per scanned screenshot, and running the date parser over every to-do
+    // each time stuttered the grid. The grid waits for the first result so the strip never pops in and shoves it down.
     val now = remember(shots) { System.currentTimeMillis() }
-    val dues = remember(shots) {
-        val zone = ZoneId.systemDefault()
-        buildMap<Pair<String, String>, Long> { shots.orEmpty().forEach { s -> s.todos.forEach { item -> Todos.due(item, now, zone)?.let { put(s.baseName to item, it) } } } }
-    }
     val fallbackTitle = stringResource(R.string.today_fallback_title)
-    val agenda = remember(shots, dues, todayStrip) {
-        if (!todayStrip) return@remember null
-        val all = shots.orEmpty()
-        Agendas.build(
-            reminders = all.filter { it.remindAt > 0 }.map { s ->
-                val title = Titles.of(s.caption, s.ocrText) ?: s.todos.firstOrNull() ?: fallbackTitle
-                Entry(s.baseName, title, s.remindAt, Kind.REMINDER)
-            },
-            dueTodos = all.flatMap { s ->
-                s.todos.filter { it !in s.doneTodos }.mapNotNull { item -> dues[s.baseName to item]?.let { Entry(s.baseName, item, it, Kind.TODO) } }
-            },
-            handled = all.filter { it.remindAt > 0 && it.handledAt >= it.remindAt }.map { it.baseName }.toSet(),
-            now = now,
-            zone = ZoneId.systemDefault(),
-        )
+    val today by produceState<Pair<Map<Pair<String, String>, Long>, Agenda?>?>(null, shots, todayStrip) {
+        val all = shots ?: return@produceState
+        value = withContext(Dispatchers.Default) {
+            val zone = ZoneId.systemDefault()
+            val dues = buildMap { all.forEach { s -> s.todos.forEach { item -> Todos.due(item, now, zone)?.let { put(s.baseName to item, it) } } } }
+            dues to if (!todayStrip) null else Agendas.build(
+                reminders = all.filter { it.remindAt > 0 }.map { s ->
+                    val title = Titles.of(s.caption, s.ocrText) ?: s.todos.firstOrNull() ?: fallbackTitle
+                    Entry(s.baseName, title, s.remindAt, Kind.REMINDER)
+                },
+                dueTodos = all.flatMap { s ->
+                    s.todos.filter { it !in s.doneTodos }.mapNotNull { item -> dues[s.baseName to item]?.let { Entry(s.baseName, item, it, Kind.TODO) } }
+                },
+                handled = all.filter { it.remindAt > 0 && it.handledAt >= it.remindAt }.map { it.baseName }.toSet(),
+                now = now,
+                zone = zone,
+            )
+        }
     }
+    val dues = today?.first.orEmpty()
+    val agenda = today?.second
     // Long-press a card to start selecting; while anything is selected, taps toggle cards.
     var selected by remember { mutableStateOf(emptySet<Uri>()) }
     var query by remember { mutableStateOf("") }
@@ -736,16 +749,20 @@ private fun GalleryScreen(
     val chosen = (shots.orEmpty() + vault).filter { it.uri in selected }
     BackHandler(enabled = selecting) { selected = emptySet() }
 
-    val visible = (if (inVault) vault else shots.orEmpty()).filter {
-        (tab.key == "all" || inVault || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
-            (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}" ||
-            tags[it.baseName].orEmpty().any { t -> t.kind == Tag.PERSON && tab.key.equals("person:${t.name}", ignoreCase = true) }) &&
-            (!todosOnly || it.todos.isNotEmpty()) &&
-            (query.isBlank() || it.baseName in ftsHits ||
-                it.caption.contains(query.trim(), ignoreCase = true) ||
-                it.ocrText.contains(query.trim(), ignoreCase = true) ||
-                it.transcript.contains(query.trim(), ignoreCase = true) ||
-                tags[it.baseName].orEmpty().any { t -> t.name.contains(query.trim(), ignoreCase = true) })
+    // Remembered: it scans every memory's OCR text, and this screen recomposes on each selection tap and keystroke.
+    val visible = remember(shots, vault, inVault, tab.key, todosOnly, query, ftsHits, tags) {
+        val q = query.trim()
+        (if (inVault) vault else shots.orEmpty()).filter {
+            (tab.key == "all" || inVault || (tab.key == "pinned" && it.pinned) || (tab.key == "pdf" && it.pdfUri != null) ||
+                (tab.key == "voice" && it.noteUri != null) || tab.key == "app:${it.app}" ||
+                tags[it.baseName].orEmpty().any { t -> t.kind == Tag.PERSON && tab.key.equals("person:${t.name}", ignoreCase = true) }) &&
+                (!todosOnly || it.todos.isNotEmpty()) &&
+                (q.isEmpty() || it.baseName in ftsHits ||
+                    it.caption.contains(q, ignoreCase = true) ||
+                    it.ocrText.contains(q, ignoreCase = true) ||
+                    it.transcript.contains(q, ignoreCase = true) ||
+                    tags[it.baseName].orEmpty().any { t -> t.name.contains(q, ignoreCase = true) })
+        }
     }
 
     // A soft wash of the theme's colour at the top that settles into the plain surface lower down.
@@ -864,7 +881,7 @@ private fun GalleryScreen(
         },
     ) { padding ->
         when {
-            shots == null -> Unit
+            shots == null || today == null -> Unit
             section == Section.Todos -> TodoList(shots, tags, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
             shots.isEmpty() && vault.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
@@ -914,7 +931,7 @@ private fun GalleryScreen(
                             )
                         }
                         if (!isDefault) DefaultBanner(onSetDefault)
-                        if (agenda != null) TodayStrip(agenda) { e -> shots.firstOrNull { it.baseName == e.base }?.let(onOpen) }
+                        agenda?.let { a -> TodayStrip(a) { e -> shots.firstOrNull { it.baseName == e.base }?.let(onOpen) } }
                         TextField(
                             value = query,
                             onValueChange = { query = it },
@@ -1162,7 +1179,7 @@ private fun TodoList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    val thumb by produceState<ImageBitmap?>(null, shot.uri) { value = loadThumb(shot.uri) }
+                    val thumb by produceState(thumbs.get(shot.uri), shot.uri) { value = loadThumb(shot.uri) }
                     Box(Modifier.size(44.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                         thumb?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     }
@@ -1330,8 +1347,9 @@ private fun TodoGroup(title: String, modifier: Modifier, content: @Composable ()
  */
 @Composable
 private fun Hero(total: Int, pinned: Int, voice: Int) {
-    // Counts up from 0 on first show, and ticks to the new number when it changes.
-    var target by remember { mutableIntStateOf(0) }
+    // Counts up from 0 on first show, and ticks to the new number when it changes. Saveable, so scrolling the
+    // header away and back (the grid disposes it) does not replay the count from 0.
+    var target by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(total) { target = total }
     val shown by animateIntAsState(target, tween(800, easing = FastOutSlowInEasing), label = "count")
     val scheme = MaterialTheme.colorScheme
@@ -1450,13 +1468,16 @@ private fun ShotCard(
     ratio: Float? = null,
     compact: Boolean = false,
 ) {
-    val thumb by produceState<ImageBitmap?>(null, shot.uri) { value = loadThumb(shot.uri) }
-    // The first cards rise in one after another. Later ones (scrolled into view) just appear.
-    val appear = remember { Animatable(if (index < 10) 0f else 1f) }
+    val thumb by produceState(thumbs.get(shot.uri), shot.uri) { value = loadThumb(shot.uri) }
+    // The first cards rise in one after another. Later ones (scrolled into view) just appear. Saveable, so a
+    // card scrolled away and back (the grid keeps its saved state by key) does not hide and rise again.
+    var risen by rememberSaveable { mutableStateOf(index >= 10) }
+    val appear = remember { Animatable(if (risen) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (appear.value < 1f) {
             delay(index * 50L)
             appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow))
+            risen = true
         }
     }
     val thumbAlpha by animateFloatAsState(if (thumb != null) 1f else 0f, tween(300), label = "thumb")
@@ -1586,7 +1607,7 @@ private fun ShotRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val thumb by produceState<ImageBitmap?>(null, shot.uri) { value = loadThumb(shot.uri) }
+    val thumb by produceState(thumbs.get(shot.uri), shot.uri) { value = loadThumb(shot.uri) }
     val scheme = MaterialTheme.colorScheme
     Card(
         shape = RoundedCornerShape(28.dp),
