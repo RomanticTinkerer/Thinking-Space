@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,13 +31,38 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.dot.gallery.R
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
+import java.util.concurrent.atomic.AtomicBoolean
 
 fun appPrefs(context: Context): SharedPreferences = context.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
 
 private val schemeCache = HashMap<Pair<Int, Boolean>, ColorScheme>()
+
+// getWallpaperColors is a binder call into the system, so the seed is read once per process and kept until the
+// wallpaper's colours change. Every screen, the capture overlay and the note cards used to ask again on the main thread.
+@Volatile private var seedCache: Int? = null
+private val watchingWallpaper = AtomicBoolean(false)
+
+/** Bumped when the wallpaper's colours change, so [OtsTheme] rebuilds its scheme. */
+private val wallpaperTick = mutableIntStateOf(0)
+
+private fun wallpaperSeed(context: Context): Int? {
+    seedCache?.let { return it }
+    val wm = WallpaperManager.getInstance(context.applicationContext)
+    if (watchingWallpaper.compareAndSet(false, true)) {
+        wm.addOnColorsChangedListener({ colors, which ->
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) {
+                seedCache = colors?.primaryColor?.toArgb()
+                wallpaperTick.intValue++
+            }
+        }, Handler(Looper.getMainLooper()))
+    }
+    return runCatching { wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb() }
+        .getOrNull()?.also { seedCache = it }
+}
 
 /**
  * A scheme seeded from the wallpaper's own main colour. The system Material You palette can be a preset
@@ -45,9 +71,7 @@ private val schemeCache = HashMap<Pair<Int, Boolean>, ColorScheme>()
  */
 fun wallpaperScheme(context: Context, dark: Boolean): ColorScheme? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-    val seed = runCatching {
-        WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
-    }.getOrNull() ?: return null
+    val seed = wallpaperSeed(context) ?: return null
     return synchronized(schemeCache) {
         schemeCache.getOrPut(seed to dark) {
             dynamicColorScheme(seedColor = Color(seed), isDark = dark, style = PaletteStyle.TonalSpot)
@@ -72,8 +96,10 @@ private fun family(f: Face, weightBoost: Int = 0): FontFamily {
     )
 }
 
+// The M3 defaults carry Roboto's tracking (up to 0.5sp on body and label text). Google Sans Flex already spaces
+// itself for each optical size, and on top of the wider wdth those extra gaps made text look loose. So 0.
 private fun TextStyle.face(f: Face, boost: Int = 0) =
-    copy(fontFamily = family(f, boost), fontWeight = FontWeight((f.weight + boost).coerceIn(100, 1000)))
+    copy(fontFamily = family(f, boost), fontWeight = FontWeight((f.weight + boost).coerceIn(100, 1000)), letterSpacing = 0.sp)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun flexTypography(f: TypeScale): Typography {
@@ -125,16 +151,6 @@ fun OtsTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    // Bumped when the wallpaper changes so the scheme gets rebuilt from the new seed.
-    var wallpaperTick by remember { mutableStateOf(0) }
-    DisposableEffect(context) {
-        val wm = WallpaperManager.getInstance(context)
-        val listener = WallpaperManager.OnColorsChangedListener { _, which ->
-            if (which and WallpaperManager.FLAG_SYSTEM != 0) wallpaperTick++
-        }
-        wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper()))
-        onDispose { wm.removeOnColorsChangedListener(listener) }
-    }
     val lang = settings.language
     val dark = forceDark ?: when (settings.mode) {
         DesignConfig.ThemeMode.System -> isSystemInDarkTheme()
@@ -143,7 +159,7 @@ fun OtsTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
     }
     val base = when {
         settings.dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            remember(dark, wallpaperTick) { wallpaperScheme(context, dark) }
+            remember(dark, wallpaperTick.intValue) { wallpaperScheme(context, dark) }
                 ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme()
         else -> expressiveLightColorScheme()

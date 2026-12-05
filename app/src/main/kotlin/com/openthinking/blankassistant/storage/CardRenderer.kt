@@ -58,6 +58,9 @@ object CardRenderer {
         val layout = StaticLayout.Builder.obtain(clean, 0, clean.length, body, textWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, 1.08f)
+            // No font padding, so the height matches the maxLines sum above and the gap under the label is the 56px
+            // it says (the padding added the font's tall accent room above the first line and below the last).
+            .setIncludePad(false)
             .setMaxLines(maxOf(1, (budget / (lineHeight * 1.08f)).toInt()))
             .setEllipsize(TextUtils.TruncateAt.END)
             .build()
@@ -121,10 +124,16 @@ object CardRenderer {
         applyFace(context, DesignLanguages.default.type.labelMedium, 38f)
     }
 
+    /**
+     * [size] is in card pixels. The card is shown fitted to the screen's width, so on screen it is about
+     * size * screenWidthDp / WIDTH sp, and that is its optical size. The style's own opsz (16 for body) gave the
+     * 76px note text small-text spacing, which looks loose at that size.
+     */
     private fun TextPaint.applyFace(context: Context, face: Face, size: Float) {
         textSize = size
         typeface = context.resources.getFont(EditorR.font.google_sans_flex)
-        fontVariationSettings = "'wght' ${face.weight}, 'wdth' ${face.width}, 'ROND' ${face.round}, 'opsz' ${face.opticalSize}"
+        val opsz = (size * context.resources.configuration.screenWidthDp / WIDTH).coerceIn(6f, 144f)
+        fontVariationSettings = "'wght' ${face.weight}, 'wdth' ${face.width}, 'ROND' ${face.round}, 'opsz' $opsz"
     }
 
     private fun stamp(): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())

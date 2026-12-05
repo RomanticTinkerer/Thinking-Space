@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.Dp
 
 /**
  * Google Sans Flex axes for one text style: `wght` (weight), `wdth` (100 is normal), `ROND` (0..100, how
- * round the letter ends are) and `opsz` (optical size, set to roughly the font size).
+ * round the letter ends are) and `opsz` (optical size, set to the style's font size in sp).
  */
 class Face(val weight: Int, val width: Float, val round: Float, val opticalSize: Float)
 
@@ -64,7 +64,7 @@ object DesignLanguages {
             displayLarge = Face(760, 122f, 42f, 57f), displayMedium = Face(740, 120f, 40f, 45f), displaySmall = Face(720, 118f, 38f, 36f),
             headlineLarge = Face(800, 122f, 40f, 32f), headlineMedium = Face(780, 120f, 38f, 28f), headlineSmall = Face(760, 116f, 36f, 24f),
             titleLarge = Face(640, 110f, 30f, 22f), titleMedium = Face(600, 106f, 28f, 16f), titleSmall = Face(580, 105f, 26f, 14f),
-            bodyLarge = Face(440, 102f, 18f, 16f), bodyMedium = Face(430, 102f, 18f, 15f), bodySmall = Face(420, 100f, 16f, 13f),
+            bodyLarge = Face(440, 102f, 18f, 16f), bodyMedium = Face(430, 102f, 18f, 14f), bodySmall = Face(420, 100f, 16f, 12f),
             labelLarge = Face(680, 108f, 46f, 14f), labelMedium = Face(660, 108f, 44f, 12f), labelSmall = Face(660, 108f, 44f, 11f),
         ),
         expressiveMotion = true,

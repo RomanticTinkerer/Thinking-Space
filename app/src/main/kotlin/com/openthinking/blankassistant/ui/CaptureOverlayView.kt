@@ -20,6 +20,7 @@ import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.text.InputType
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.RoundedCorner
@@ -127,9 +128,8 @@ class CaptureOverlayView(
     }
 
     private val message = TextView(context).apply {
-        flex(DesignLanguages.default.type.bodyLarge)
+        flex(DesignLanguages.default.type.bodyLarge, 16f, lineHeight = 24f)
         setTextColor(c.onSurface)
-        textSize = 16f
         gravity = Gravity.CENTER
         visibility = GONE
         setPadding(dp(32f).toInt(), 0, dp(32f).toInt(), 0)
@@ -137,9 +137,8 @@ class CaptureOverlayView(
 
     /** A small tonal chip above the buttons: recording time or "voice note attached". */
     private val statusText = TextView(context).apply {
-        flex(DesignLanguages.default.type.labelLarge)
+        flex(DesignLanguages.default.type.labelLarge, 12.5f)
         setTextColor(c.secondary.content)
-        textSize = 12.5f
         gravity = Gravity.CENTER
         visibility = GONE
         background = GradientDrawable().apply {
@@ -170,8 +169,7 @@ class CaptureOverlayView(
     private var noteOpen = false
 
     private val noteField = EditText(context).apply {
-        flex(DesignLanguages.default.type.bodyLarge)
-        textSize = 15f
+        flex(DesignLanguages.default.type.bodyLarge, 15f, lineHeight = 22f)
         setTextColor(c.onSurface)
         setHintTextColor(c.onSurface and 0x00FFFFFF or 0x99000000.toInt())
         setHint(R.string.hint_note)
@@ -317,17 +315,15 @@ class CaptureOverlayView(
     private var eventRemindOn = false
 
     private val eventTitle = TextView(context).apply {
-        flex(DesignLanguages.default.type.labelLarge)
+        flex(DesignLanguages.default.type.labelLarge, 15f)
         setTextColor(c.primary.content)
-        textSize = 15f
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
     private val eventWhen = TextView(context).apply {
-        flex(DesignLanguages.default.type.bodyLarge)
+        flex(DesignLanguages.default.type.bodyLarge, 12.5f)
         setTextColor(c.primary.content)
         alpha = 0.8f
-        textSize = 12.5f
         maxLines = 1
     }
 
@@ -856,11 +852,18 @@ class CaptureOverlayView(
         resetButton.isEnabled = !busy
     }
 
-    /** Google Sans Flex with the design language's axes for this text style. */
-    private fun TextView.flex(face: Face) {
+    /**
+     * Google Sans Flex with the design language's axes for this text style, at [size] sp. opsz follows the size
+     * actually drawn (the style's own opsz is for its M3 size, which these views don't use). No font padding, the
+     * same as Compose text: with it the pills' labels sat low and the pills came out taller than the app's.
+     * [lineHeight] (sp) is for text that can wrap, so its lines are spaced like the app's.
+     */
+    private fun TextView.flex(face: Face, size: Float, lineHeight: Float = 0f) {
         typeface = resources.getFont(EditorR.font.google_sans_flex)
-        fontVariationSettings =
-            "'wght' ${face.weight}, 'wdth' ${face.width}, 'ROND' ${face.round}, 'opsz' ${face.opticalSize}"
+        textSize = size
+        includeFontPadding = false
+        fontVariationSettings = "'wght' ${face.weight}, 'wdth' ${face.width}, 'ROND' ${face.round}, 'opsz' $size"
+        if (lineHeight > 0f) setLineHeight(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, lineHeight, resources.displayMetrics).toInt())
     }
 
     // --- Geometry ----------------------------------------------------------------------------
@@ -1070,9 +1073,8 @@ class CaptureOverlayView(
             iconView.imageTintList = ColorStateList.valueOf(tone.content)
             addView(iconView, LayoutParams(iconSize, iconSize))
 
-            labelView.flex(DesignLanguages.default.type.labelMedium)
+            labelView.flex(DesignLanguages.default.type.labelMedium, 12f)
             labelView.setTextColor(tone.content)
-            labelView.textSize = 12f
             labelView.gravity = Gravity.CENTER
             labelView.maxLines = 1
             addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3f).toInt() })
@@ -1104,8 +1106,7 @@ class CaptureOverlayView(
             isFocusable = true
             setPadding(dp(11f).toInt(), 0, dp(13f).toInt(), 0)
             addView(iconView, LayoutParams(dp(16f).toInt(), dp(16f).toInt()))
-            labelView.flex(DesignLanguages.default.type.labelLarge)
-            labelView.textSize = 12.5f
+            labelView.flex(DesignLanguages.default.type.labelLarge, 12.5f)
             labelView.maxLines = 1
             addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6f).toInt() })
         }
