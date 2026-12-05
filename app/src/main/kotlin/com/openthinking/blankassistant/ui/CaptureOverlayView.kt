@@ -45,6 +45,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import com.dot.gallery.R as EditorR
 import com.openthinking.blankassistant.R
+import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.text.TextAction
 import java.util.Locale
 import kotlin.math.abs
@@ -379,6 +380,13 @@ class CaptureOverlayView(
         addView(eventClose, LinearLayout.LayoutParams(dp(36f).toInt(), dp(36f).toInt()).apply { marginStart = dp(4f).toInt() })
     }
 
+    // Parts switched off in Settings, read again on each capture (see prepare).
+    private var showCopy = true
+    private var showRemind = true
+    private var showEvent = true
+    private var showEdit = true
+    private var showRecord = true
+
     private var frameCornerRadius = 0f
     private var cropOn = false
     private var frameW = 0
@@ -458,6 +466,14 @@ class CaptureOverlayView(
         }
         scrim.alpha = 0f
         cropView.visibility = GONE
+        pinChip.visibility = if (AppSettings.capturePin(context)) VISIBLE else GONE
+        noteChip.visibility = if (AppSettings.captureNote(context)) VISIBLE else GONE
+        shareChip.visibility = if (AppSettings.captureShare(context)) VISIBLE else GONE
+        showCopy = AppSettings.captureCopy(context)
+        showRemind = AppSettings.captureRemind(context)
+        showEvent = AppSettings.captureEvent(context)
+        showEdit = AppSettings.captureEdit(context)
+        showRecord = AppSettings.captureRecord(context)
         setActions(emptyList())
         noteField.setText("")
         if (noteOpen) closeNote()
@@ -697,8 +713,8 @@ class CaptureOverlayView(
         recordingRow.visibility = if (recording) VISIBLE else GONE
         optionsRow.visibility = if (recording) GONE else VISIBLE
         if (recording && noteOpen) closeNote()
-        editButton.visibility = if (recording) GONE else VISIBLE
-        recordButton.visibility = if (recording) GONE else VISIBLE
+        editButton.visibility = if (recording || !showEdit) GONE else VISIBLE
+        recordButton.visibility = if (recording || !showRecord) GONE else VISIBLE
         saveButton.visibility = if (recording) GONE else VISIBLE
         when (state) {
             NoteState.NONE -> {
@@ -737,7 +753,7 @@ class CaptureOverlayView(
             TextState.NONE, TextState.OFF -> R.string.chip_no_text
         }
         copyChip.show(R.drawable.ic_copy, context.getString(label), false)
-        copyChip.visibility = if (state == TextState.OFF) GONE else VISIBLE // "Text in images" is off in Settings
+        copyChip.visibility = if (state == TextState.OFF || !showCopy) GONE else VISIBLE // "Text in images" or the chip is off in Settings
         copyChip.isEnabled = state == TextState.READY && !busy
         textReady = state == TextState.READY
     }
@@ -795,14 +811,14 @@ class CaptureOverlayView(
         removeCallbacks(hideEventRunnable)
         eventRemindOn = false
         refreshEventRemind()
-        if (title == null) {
+        remindChip.visibility = if (title != null && canRemind && showRemind) VISIBLE else GONE
+        if (title == null || !showEvent) {
             eventCard.visibility = GONE
             return
         }
         eventTitle.text = title
         eventWhen.text = whenText
         eventRemind.visibility = if (canRemind) VISIBLE else GONE
-        remindChip.visibility = if (canRemind) VISIBLE else GONE
         eventCard.alpha = 0f
         eventCard.visibility = VISIBLE
         eventCard.post {

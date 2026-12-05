@@ -58,6 +58,27 @@ import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.SwipeLeft
+import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +102,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -370,6 +393,7 @@ private fun SettingsScreen(
     var quietEnd by remember { mutableStateOf(AppSettings.quietEnd(context)) }
     var pickQuiet by remember { mutableStateOf<String?>(null) } // the pref key being picked
     var powerVoice by remember { mutableStateOf(AppSettings.powerVoice(context)) }
+    var showDescriptions by remember { mutableStateOf(AppSettings.showDescriptions(context)) }
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
@@ -415,6 +439,7 @@ private fun SettingsScreen(
             )
         },
     ) { padding ->
+        CompositionLocalProvider(LocalShowDescriptions provides showDescriptions) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -427,11 +452,24 @@ private fun SettingsScreen(
         ) {
             item {
                 Section(
+                    "This screen",
+                    {
+                        SettingRow(
+                            Icons.AutoMirrored.Rounded.Notes, "Show descriptions",
+                            "A line under each setting that says what it does.",
+                            onClick = { showDescriptions = !showDescriptions; prefs.edit().putBoolean(AppSettings.SHOW_DESCRIPTIONS, showDescriptions).apply() },
+                            trailing = { Switch(checked = showDescriptions, onCheckedChange = null) },
+                        )
+                    },
+                )
+            }
+            item {
+                Section(
                     "Assistant",
                     {
                         SettingRow(
                             Icons.Rounded.AutoAwesome, "Default assistant",
-                            if (isDefault) {
+                            status = if (isDefault) {
                                 if (powerVoice) "On. Hold the power button to record a voice note."
                                 else "On. Hold the power button to capture the screen."
                             } else {
@@ -454,36 +492,37 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Mic, "Microphone",
-                            if (hasMic) "Allowed for voice notes." else "Needed for voice notes. Tap to allow.",
+                            status = if (hasMic) "Allowed for voice notes." else "Needed for voice notes. Tap to allow.",
                             onClick = if (hasMic) null else onMic,
                         )
                     },
                     {
                         SettingRow(
                             Icons.Rounded.Notifications, "Notifications",
-                            if (hasNotification) "Allowed for reminders." else "Needed for reminders. Tap to allow.",
+                            status = if (hasNotification) "Allowed for reminders." else "Needed for reminders. Tap to allow.",
                             onClick = if (hasNotification) null else onNotification,
                         )
                     },
                     {
                         SettingRow(
                             Icons.Rounded.Alarm, "Alarms and reminders",
-                            if (canExactAlarms) "Allowed, so reminders ring on time." else "Needed so reminders ring on time. Tap to allow.",
+                            status = if (canExactAlarms) "Allowed, so reminders ring on time." else "Needed so reminders ring on time. Tap to allow.",
                             onClick = if (canExactAlarms) null else onExactAlarms,
                         )
                     },
                     {
                         SettingRow(
                             Icons.Rounded.Info, "Use screenshot",
-                            if (assistScreenshot) "On. The assistant can capture your screen." else "Off. Turn on \u201cUse screenshot\u201d in your phone\u2019s digital assistant settings so the assistant can capture your screen.",
+                            status = if (assistScreenshot) "On. The assistant can capture your screen." else "Off. Turn on \u201cUse screenshot\u201d in your phone\u2019s digital assistant settings so the assistant can capture your screen.",
                             onClick = if (assistScreenshot) null else onAssistScreenshot,
                         )
                     },
                     {
                         SettingRow(
                             Icons.Rounded.PlayArrow, "Try a capture",
-                            if (isDefault) "Take a test capture without holding the power button." else "Set Thinking Space as the default assistant first.",
+                            "Take a test capture without holding the power button.",
                             onClick = if (isDefault) onTryCapture else null,
+                            status = if (isDefault) null else "Set Thinking Space as the default assistant first.",
                         )
                     },
                 )
@@ -539,10 +578,11 @@ private fun SettingsScreen(
                         val canModel = transcribe && hasBrain
                         SettingRow(
                             Icons.Rounded.AutoAwesome, "Suggest reminders from voice notes",
-                            when {
+                            "Uses a small built-in model when plain rules miss a reminder. Runs on your phone.",
+                            status = when {
                                 !hasBrain -> "Built-in model is missing from this build."
                                 !transcribe -> "Turn on writing voice notes out as text first."
-                                else -> "Uses a small built-in model when plain rules miss a reminder. Runs on your phone."
+                                else -> null
                             },
                             onClick = if (canModel) {
                                 {
@@ -563,6 +603,54 @@ private fun SettingsScreen(
             }
             item {
                 Section(
+                    "Gallery",
+                    { FeatureRow(Icons.Rounded.Insights, "Memory count", AppSettings.GAL_HERO, "The card at the top with how many memories, pins and voice notes you have.") },
+                    { FeatureRow(Icons.Rounded.Campaign, "Default assistant banner", AppSettings.GAL_BANNER, "The reminder to set Thinking Space as the default assistant.") },
+                    { FeatureRow(Icons.Rounded.Search, "Search bar", AppSettings.GAL_SEARCH) },
+                    { FeatureRow(Icons.Rounded.Checklist, "Has to-dos filter", AppSettings.GAL_TODO_FILTER, "The chip under the search bar that shows only memories with to-dos.") },
+                    { FeatureRow(Icons.Rounded.Tab, "Tabs", AppSettings.GAL_TABS, "Off: every tab is hidden, the vault tab too, and the gallery shows everything.") },
+                    { FeatureRow(Icons.Rounded.Star, "Pinned tab", AppSettings.GAL_PINNED_TAB) },
+                    { FeatureRow(Icons.Rounded.PictureAsPdf, "PDFs tab", AppSettings.GAL_PDF_TAB) },
+                    { FeatureRow(Icons.Rounded.Mic, "Voice notes tab", AppSettings.GAL_VOICE_TAB) },
+                    { FeatureRow(Icons.Rounded.Person, "Tab for each person", AppSettings.GAL_PEOPLE_TABS) },
+                    { FeatureRow(Icons.Rounded.Checklist, "To-dos", AppSettings.GAL_TODOS, "The dock at the bottom that switches to the list of to-dos.") },
+                    { FeatureRow(Icons.Rounded.Add, "New note buttons", AppSettings.GAL_NEW_BUTTONS, "The buttons for a new note, to-do or voice note.") },
+                    { FeatureRow(Icons.Rounded.HourglassTop, "Reading progress", AppSettings.GAL_PROGRESS, "Shows how many screenshots and voice notes are still being read.") },
+                    { FeatureRow(Icons.Rounded.Title, "Card titles", AppSettings.GAL_CARD_TITLES) },
+                    { FeatureRow(Icons.AutoMirrored.Rounded.Label, "Card badges", AppSettings.GAL_CARD_BADGES, "The pin, voice note and PDF marks on each card.") },
+                    { FeatureRow(Icons.Rounded.Swipe, "Swipe between tabs", AppSettings.GAL_SWIPE_TABS) },
+                    { FeatureRow(Icons.Rounded.SwipeLeft, "Swipe cards", AppSettings.GAL_SWIPE_CARDS, "Swipe a card right to pin or unpin it, or left to delete it (with Undo).") },
+                )
+            }
+            item {
+                Section(
+                    "Memory screen",
+                    { FeatureRow(Icons.Rounded.Alarm, "Reminder chip", AppSettings.VIEW_REMIND) },
+                    { FeatureRow(Icons.Rounded.Done, "Done chip", AppSettings.VIEW_DONE) },
+                    { FeatureRow(Icons.Rounded.Sell, "Tags", AppSettings.VIEW_TAGS) },
+                    { FeatureRow(Icons.Rounded.Checklist, "To-do list", AppSettings.VIEW_TODOS, "To-dos and suggestions found in the memory.") },
+                    { FeatureRow(Icons.Rounded.Mic, "Voice note", AppSettings.VIEW_VOICE, "Play, add and write out a voice note.") },
+                    { FeatureRow(Icons.Rounded.Star, "Pin button", AppSettings.VIEW_PIN) },
+                    { FeatureRow(Icons.Rounded.Share, "Share button", AppSettings.VIEW_SHARE) },
+                    { FeatureRow(Icons.Rounded.TextFields, "Text in image button", AppSettings.VIEW_TEXT) },
+                    { FeatureRow(Icons.Rounded.Lock, "Vault button", AppSettings.VIEW_VAULT) },
+                )
+            }
+            item {
+                Section(
+                    "Capture screen",
+                    { FeatureRow(Icons.Rounded.Star, "Pin chip", AppSettings.CAP_PIN) },
+                    { FeatureRow(Icons.Rounded.Alarm, "Remind chip", AppSettings.CAP_REMIND) },
+                    { FeatureRow(Icons.Rounded.EditNote, "Note chip", AppSettings.CAP_NOTE) },
+                    { FeatureRow(Icons.Rounded.Share, "Share chip", AppSettings.CAP_SHARE) },
+                    { FeatureRow(Icons.Rounded.ContentCopy, "Copy text chip", AppSettings.CAP_COPY) },
+                    { FeatureRow(Icons.Rounded.Event, "Event card", AppSettings.CAP_EVENT, "The card that slides in when a date is found.") },
+                    { FeatureRow(Icons.Rounded.Edit, "Edit button", AppSettings.CAP_EDIT) },
+                    { FeatureRow(Icons.Rounded.Mic, "Voice note button", AppSettings.CAP_RECORD) },
+                )
+            }
+            item {
+                Section(
                     "Morning summary",
                     {
                         SettingRow(
@@ -578,7 +666,7 @@ private fun SettingsScreen(
                         )
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "Time", timeText(context, digestMinute), onClick = { pickDigestTime = true })
+                        SettingRow(Icons.Rounded.Schedule, "Time", status = timeText(context, digestMinute), onClick = { pickDigestTime = true })
                     },
                 )
             }
@@ -594,10 +682,10 @@ private fun SettingsScreen(
                         )
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "From", timeText(context, quietStart), onClick = { pickQuiet = AppSettings.QUIET_START })
+                        SettingRow(Icons.Rounded.Schedule, "From", status = timeText(context, quietStart), onClick = { pickQuiet = AppSettings.QUIET_START })
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "To", timeText(context, quietEnd), onClick = { pickQuiet = AppSettings.QUIET_END })
+                        SettingRow(Icons.Rounded.Schedule, "To", status = timeText(context, quietEnd), onClick = { pickQuiet = AppSettings.QUIET_END })
                     },
                 )
             }
@@ -666,7 +754,8 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.TextFields, "Read all screenshots again",
-                            rescanNote ?: "Clears the saved text. Every screenshot is read again when you open the gallery.",
+                            "Clears the saved text. Every screenshot is read again when you open the gallery.",
+                            status = rescanNote,
                             onClick = {
                                 // With "Text in images" off nothing would read it back, so the saved text would just be lost.
                                 rescanNote = if (AppSettings.textInImages(context)) {
@@ -696,7 +785,7 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Event, "Calendar for new events",
-                            calendarSummary,
+                            status = calendarSummary,
                             onClick = if (rememberedCalendarId != -1L) {
                                 {
                                     rememberedCalendarId = -1L
@@ -718,7 +807,8 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Backup, "Back up everything",
-                            backupSubtitle.ifEmpty { "Last backup: $lastBackupText. Saves every memory (vault too), voice note, PDF, note and setting." },
+                            "Saves every memory (vault too), voice note, PDF, note and setting.",
+                            status = backupSubtitle.ifEmpty { "Last backup: $lastBackupText." },
                             onClick = if (isBackingUp || isRestoring) null else onStartBackup,
                             trailing = if (isBackingUp) {
                                 { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
@@ -728,7 +818,8 @@ private fun SettingsScreen(
                     {
                         SettingRow(
                             Icons.Rounded.Restore, "Restore from a backup",
-                            restoreSubtitle.ifEmpty { "Brings memories back from a backup file. Ones already here are skipped." },
+                            "Brings memories back from a backup file. Ones already here are skipped.",
+                            status = restoreSubtitle.ifEmpty { null },
                             onClick = if (isBackingUp || isRestoring) null else onStartRestore,
                             trailing = if (isRestoring) {
                                 { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
@@ -740,8 +831,8 @@ private fun SettingsScreen(
             item {
                 Section(
                     "About",
-                    { SettingRow(Icons.Rounded.Info, "Version", version) },
-                    { SettingRow(Icons.Rounded.Code, "Source code", "github.com/RomanticTinkerer/Thinking-Space", onClick = { onOpen(REPO) }) },
+                    { SettingRow(Icons.Rounded.Info, "Version", status = version) },
+                    { SettingRow(Icons.Rounded.Code, "Source code", status = "github.com/RomanticTinkerer/Thinking-Space", onClick = { onOpen(REPO) }) },
                     {
                         SettingRow(
                             Icons.Rounded.Description, "Open source licences",
@@ -751,6 +842,7 @@ private fun SettingsScreen(
                     },
                 )
             }
+        }
         }
     }
     if (pickDigestTime) {
@@ -908,7 +1000,7 @@ private fun Section(title: String, vararg rows: @Composable () -> Unit) {
 
 /** A feature switch from [AppSettings], on by default. */
 @Composable
-private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: String) {
+private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: String? = null) {
     val prefs = appPrefs(LocalContext.current)
     var on by remember { mutableStateOf(prefs.getBoolean(key, true)) }
     SettingRow(
@@ -918,14 +1010,19 @@ private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: 
     )
 }
 
+private val LocalShowDescriptions = compositionLocalOf { false }
+
+/** [subtitle] explains the row and shows only with "Show descriptions" on. [status] is live info and always shows. */
 @Composable
 private fun SettingRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    status: String? = null,
 ) {
+    val line = listOfNotNull(status, subtitle.takeIf { LocalShowDescriptions.current }).joinToString(" ")
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -945,7 +1042,7 @@ private fun SettingRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing?.invoke()
     }

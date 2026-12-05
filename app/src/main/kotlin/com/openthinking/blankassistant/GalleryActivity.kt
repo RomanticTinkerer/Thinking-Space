@@ -120,6 +120,16 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import com.openthinking.blankassistant.storage.AppSettings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -211,6 +221,7 @@ class GalleryActivity : ComponentActivity() {
     private var noteOpen by mutableStateOf(false)
     private var groupByApp by mutableStateOf(true)
     private var todayStrip by mutableStateOf(true)
+    private var ui by mutableStateOf(GalleryUi())
     private var layout by mutableStateOf(GalleryLayout.Staggered)
     private var byDeadline by mutableStateOf(false)
     // A delete waiting for its Undo snackbar to run out. Hidden from the list until it is committed.
@@ -249,6 +260,7 @@ class GalleryActivity : ComponentActivity() {
                     },
                     groupByApp = groupByApp,
                     todayStrip = todayStrip,
+                    ui = ui,
                     byDeadline = byDeadline,
                     onByDeadline = {
                         byDeadline = it
@@ -321,6 +333,24 @@ class GalleryActivity : ComponentActivity() {
         isDefault = isDefaultAssistant(this)
         groupByApp = AppSettings.groupByApp(this)
         todayStrip = AppSettings.todayStrip(this)
+        ui = GalleryUi(
+            hero = AppSettings.galleryHero(this),
+            banner = AppSettings.galleryBanner(this),
+            search = AppSettings.gallerySearch(this),
+            todoFilter = AppSettings.galleryTodoFilter(this),
+            tabs = AppSettings.galleryTabs(this),
+            pinnedTab = AppSettings.galleryPinnedTab(this),
+            pdfTab = AppSettings.galleryPdfTab(this),
+            voiceTab = AppSettings.galleryVoiceTab(this),
+            peopleTabs = AppSettings.galleryPeopleTabs(this),
+            todos = AppSettings.galleryTodos(this),
+            newButtons = AppSettings.galleryNewButtons(this),
+            progress = AppSettings.galleryProgress(this),
+            cardTitles = AppSettings.galleryCardTitles(this),
+            cardBadges = AppSettings.galleryCardBadges(this),
+            swipeTabs = AppSettings.gallerySwipeTabs(this),
+            swipeCards = AppSettings.gallerySwipeCards(this),
+        )
         todosFromImages = AppSettings.todoSuggestions(this) // before reload, which splits the to-dos
         thumbs.evictAll()
         io.execute(::reload)
@@ -589,6 +619,26 @@ private fun Shot.withTodos(): Shot {
     )
 }
 
+/** The gallery parts that each have a switch in Settings, read on resume. All on by default. */
+private data class GalleryUi(
+    val hero: Boolean = true,
+    val banner: Boolean = true,
+    val search: Boolean = true,
+    val todoFilter: Boolean = true,
+    val tabs: Boolean = true,
+    val pinnedTab: Boolean = true,
+    val pdfTab: Boolean = true,
+    val voiceTab: Boolean = true,
+    val peopleTabs: Boolean = true,
+    val todos: Boolean = true,
+    val newButtons: Boolean = true,
+    val progress: Boolean = true,
+    val cardTitles: Boolean = true,
+    val cardBadges: Boolean = true,
+    val swipeTabs: Boolean = true,
+    val swipeCards: Boolean = true,
+)
+
 /** The two parts of the home screen, switched by the dock at the bottom. */
 private enum class Section { Memories, Todos }
 
@@ -608,6 +658,7 @@ private enum class GalleryLayout(val label: String, val icon: ImageVector) {
     Magazine("Magazine", Icons.Rounded.Dashboard),
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryScreen(
     shots: List<Shot>?,
@@ -623,6 +674,7 @@ private fun GalleryScreen(
     onLayout: (GalleryLayout) -> Unit,
     groupByApp: Boolean,
     todayStrip: Boolean,
+    ui: GalleryUi,
     byDeadline: Boolean,
     onByDeadline: (Boolean) -> Unit,
     onNoteOpen: (Boolean) -> Unit,
@@ -644,7 +696,8 @@ private fun GalleryScreen(
     onTodo: (Shot, String, Boolean) -> Unit,
     onTodoState: (Shot, String, Int?) -> Unit,
 ) {
-    var section by rememberSaveable { mutableStateOf(Section.Memories) }
+    var pickedSection by rememberSaveable { mutableStateOf(Section.Memories) }
+    val section = if (ui.todos) pickedSection else Section.Memories
     val openTodos = shots.orEmpty().sumOf { s -> s.todos.count { it !in s.doneTodos } }
     // When each to-do is due by its own words (base to item) and the Today strip, worked out once per list change.
     // Off the main thread: shots changes once per scanned screenshot, and running the date parser over every to-do
@@ -677,6 +730,11 @@ private fun GalleryScreen(
     var query by remember { mutableStateOf("") }
     var searchFocused by remember { mutableStateOf(false) }
     var todosOnly by remember { mutableStateOf(false) }
+    // A search or filter that is switched off must not keep filtering out of sight.
+    LaunchedEffect(ui) {
+        if (!ui.search) query = ""
+        if (!ui.todoFilter) todosOnly = false
+    }
     val context = LocalContext.current
     // Full-text hits find words in any order and ignore accents. Waits a beat so typing never queues a query per key.
     val ftsHits by produceState(emptySet<String>(), query, shots) {
@@ -722,14 +780,15 @@ private fun GalleryScreen(
         offerUndo(if (state == MemoryMeta.STATE_KEPT) addedMsg else hiddenMsg) { onTodoState(shot, item, null) }
     }
     val vaultLabel = stringResource(R.string.vault_tab)
-    val tabs = remember(shots, groupByApp, tags, vaultLabel) {
+    val tabs = remember(shots, groupByApp, tags, vaultLabel, ui) {
         buildList {
             add(Tab("all", "All", Icons.Rounded.PhotoLibrary))
-            add(Tab("pinned", "Pinned", Icons.Rounded.Star))
-            if (shots.orEmpty().any { it.pdfUri != null }) add(Tab("pdf", "PDFs", Icons.Rounded.PictureAsPdf))
-            add(Tab("voice", "Voice notes", Icons.Rounded.Mic))
+            if (!ui.tabs) return@buildList // no tab row: everything shows, and the vault stays out of reach
+            if (ui.pinnedTab) add(Tab("pinned", "Pinned", Icons.Rounded.Star))
+            if (ui.pdfTab && shots.orEmpty().any { it.pdfUri != null }) add(Tab("pdf", "PDFs", Icons.Rounded.PictureAsPdf))
+            if (ui.voiceTab) add(Tab("voice", "Voice notes", Icons.Rounded.Mic))
             // One per person tagged on a memory, the most tagged first. Names match in any case.
-            shots.orEmpty().flatMap { s -> tags[s.baseName].orEmpty().filter { it.kind == Tag.PERSON } }
+            if (ui.peopleTabs) shots.orEmpty().flatMap { s -> tags[s.baseName].orEmpty().filter { it.kind == Tag.PERSON } }
                 .groupBy { it.name.lowercase() }.values
                 .sortedByDescending { it.size }
                 .forEach { add(Tab("person:${it.first().name}", it.first().name, Icons.Rounded.Person)) }
@@ -774,7 +833,7 @@ private fun GalleryScreen(
         contentColor = scheme.onSurface, // a transparent container gives no content colour, so text came out black
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            AnimatedVisibility(visible = !selecting, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+            AnimatedVisibility(visible = !selecting && ui.newButtons, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (section == Section.Memories) {
                         SmallFloatingActionButton(onClick = onMemo) {
@@ -790,12 +849,12 @@ private fun GalleryScreen(
             }
         },
         bottomBar = {
-            AnimatedVisibility(visible = !selecting, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            AnimatedVisibility(visible = !selecting && ui.todos, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                 Box(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 4.dp, bottom = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Dock(section, openTodos) { section = it; selected = emptySet() }
+                    Dock(section, openTodos) { pickedSection = it; selected = emptySet() }
                 }
             }
         },
@@ -884,22 +943,42 @@ private fun GalleryScreen(
             shots == null || today == null -> Unit
             section == Section.Todos -> TodoList(shots, tags, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
             shots.isEmpty() && vault.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
-            else -> Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            else -> {
+            // Swipe sideways for the next or previous tab, never into a locked vault. A swipe that starts on a card
+            // belongs to the card (see SwipeCard): it takes the drag first, so this one only sees drags elsewhere.
+            val swipeTabs = tabs.filter { it.key != VAULT || vaultOpen }
+            val swipe = if (!ui.swipeTabs || tabs.size < 2) Modifier else Modifier.pointerInput(swipeTabs, tab.key) {
+                var dx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dx = 0f },
+                    onDragEnd = {
+                        val next = swipeTabs.indexOfFirst { it.key == tab.key } + if (dx < 0) 1 else -1
+                        if (abs(dx) > 56.dp.toPx() && next in swipeTabs.indices) tabKey = swipeTabs[next].key
+                    },
+                ) { change, amount -> change.consume(); dx += amount }
+            }
+            Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).then(swipe)) {
             // The tabs sit right under the title bar and stay put while the cards scroll.
-            Row(
+            if (tabs.size > 1) Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 tabs.forEach { option ->
-                    ToggleButton(
-                        checked = tab.key == option.key,
-                        onCheckedChange = {
-                            if (option.key == VAULT && !vaultOpen) onUnlockVault { tabKey = VAULT } else tabKey = option.key
-                        },
-                    ) {
-                        Icon(option.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(option.label, maxLines = 1)
+                    key(option.key) {
+                        // Keeps the chosen tab in view, also when a swipe picked it.
+                        val bring = remember { BringIntoViewRequester() }
+                        if (tab.key == option.key) LaunchedEffect(Unit) { bring.bringIntoView() }
+                        ToggleButton(
+                            checked = tab.key == option.key,
+                            onCheckedChange = {
+                                if (option.key == VAULT && !vaultOpen) onUnlockVault { tabKey = VAULT } else tabKey = option.key
+                            },
+                            modifier = Modifier.bringIntoViewRequester(bring),
+                        ) {
+                            Icon(option.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(option.label, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -923,16 +1002,16 @@ private fun GalleryScreen(
             ) {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        if (!selecting) {
+                        if (!selecting && ui.hero) {
                             Hero(
                                 total = shots.size,
                                 pinned = shots.count { it.pinned },
                                 voice = shots.count { it.noteUri != null },
                             )
                         }
-                        if (!isDefault) DefaultBanner(onSetDefault)
+                        if (!isDefault && ui.banner) DefaultBanner(onSetDefault)
                         agenda?.let { a -> TodayStrip(a) { e -> shots.firstOrNull { it.baseName == e.base }?.let(onOpen) } }
-                        TextField(
+                        if (ui.search) TextField(
                             value = query,
                             onValueChange = { query = it },
                             modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused },
@@ -955,7 +1034,7 @@ private fun GalleryScreen(
                             ),
                         )
                         AnimatedVisibility(
-                            searchFocused || query.isNotEmpty() || todosOnly,
+                            ui.todoFilter && (searchFocused || query.isNotEmpty() || todosOnly),
                             enter = expandVertically() + fadeIn(),
                             exit = shrinkVertically() + fadeOut(),
                         ) {
@@ -968,7 +1047,7 @@ private fun GalleryScreen(
                                 )
                             }
                         }
-                        if (untranscribed > 0) {
+                        if (ui.progress && untranscribed > 0) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -985,7 +1064,7 @@ private fun GalleryScreen(
                         // Keeps the last count while the row slides away, so it never says "0 screenshots".
                         var lastCount by remember { mutableIntStateOf(1) }
                         LaunchedEffect(unscanned) { if (unscanned > 0) lastCount = unscanned }
-                        AnimatedVisibility(unscanned > 0, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        AnimatedVisibility(ui.progress && unscanned > 0, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1021,8 +1100,15 @@ private fun GalleryScreen(
                     val isSelected = shot.uri in selected
                     fun toggle() { selected = if (isSelected) selected - shot.uri else selected + shot.uri }
                     val open = { if (selecting) toggle() else onOpen(shot) }
+                    SwipeCard(
+                        enabled = ui.swipeCards && !selecting,
+                        pinned = shot.pinned,
+                        onPin = { onPin(listOf(shot), !shot.pinned) },
+                        onDelete = { onDelete(listOf(shot)) },
+                        modifier = Modifier.animateItem(), // cards glide when one is deleted, pinned or filtered out
+                    ) {
                     if (layout == GalleryLayout.List) {
-                        ShotRow(shot, loadThumb, selecting, isSelected, open, ::toggle, Modifier.animateItem())
+                        ShotRow(shot, loadThumb, selecting, isSelected, open, ::toggle, ui.cardTitles, ui.cardBadges)
                     } else {
                         ShotCard(
                             shot, loadThumb,
@@ -1039,10 +1125,13 @@ private fun GalleryScreen(
                                 else -> null
                             },
                             compact = layout == GalleryLayout.Compact,
-                            modifier = Modifier.animateItem(), // cards glide when one is deleted, pinned or filtered out
+                            titles = ui.cardTitles,
+                            badges = ui.cardBadges,
                         )
                     }
+                    }
                 }
+            }
             }
             }
         }
@@ -1467,6 +1556,8 @@ private fun ShotCard(
     modifier: Modifier = Modifier,
     ratio: Float? = null,
     compact: Boolean = false,
+    titles: Boolean = true,
+    badges: Boolean = true,
 ) {
     val thumb by produceState(thumbs.get(shot.uri), shot.uri) { value = loadThumb(shot.uri) }
     // The first cards rise in one after another. Later ones (scrolled into view) just appear. Saveable, so a
@@ -1535,7 +1626,7 @@ private fun ShotCard(
                             .then(if (selected) Modifier.background(Color.White, CircleShape) else Modifier),
                     )
                 }
-                if (shot.pinned) {
+                if (badges && shot.pinned) {
                     Icon(
                         Icons.Rounded.Star,
                         contentDescription = "Pinned",
@@ -1549,7 +1640,7 @@ private fun ShotCard(
                             .size(16.dp),
                     )
                 }
-                if (shot.noteUri != null) {
+                if (badges && shot.noteUri != null) {
                     Icon(
                         Icons.Rounded.Mic,
                         contentDescription = "Has a voice note",
@@ -1563,7 +1654,7 @@ private fun ShotCard(
                             .size(18.dp),
                     )
                 }
-                if (shot.pdfUri != null) {
+                if (badges && shot.pdfUri != null) {
                     Icon(
                         Icons.Rounded.PictureAsPdf,
                         contentDescription = "Has a PDF",
@@ -1578,7 +1669,7 @@ private fun ShotCard(
                     )
                 }
             }
-            if (!compact) {
+            if (!compact && titles) {
                 // The full caption if there is one, else a short title from the screenshot's text.
                 val title = remember(shot.caption, shot.ocrText) { shot.caption.ifBlank { null } ?: Titles.of(null, shot.ocrText) }
                 if (title != null) {
@@ -1605,7 +1696,8 @@ private fun ShotRow(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    titles: Boolean,
+    badges: Boolean,
 ) {
     val thumb by produceState(thumbs.get(shot.uri), shot.uri) { value = loadThumb(shot.uri) }
     val scheme = MaterialTheme.colorScheme
@@ -1613,7 +1705,7 @@ private fun ShotRow(
         shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerHigh),
         border = if (selected) BorderStroke(3.dp, scheme.primary) else null,
-        modifier = modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(
@@ -1641,16 +1733,18 @@ private fun ShotRow(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    shot.caption.ifBlank { shot.ocrText.lineSequence().firstOrNull { it.isNotBlank() } ?: "Screenshot" },
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (shot.appLabel.isNotEmpty()) {
-                    Text(shot.appLabel, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                if (titles) {
+                    Text(
+                        shot.caption.ifBlank { shot.ocrText.lineSequence().firstOrNull { it.isNotBlank() } ?: "Screenshot" },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (shot.appLabel.isNotEmpty()) {
+                        Text(shot.appLabel, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (badges) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (shot.pinned) Icon(Icons.Rounded.Star, contentDescription = "Pinned", tint = scheme.tertiary, modifier = Modifier.size(18.dp))
                     if (shot.noteUri != null) Icon(Icons.Rounded.Mic, contentDescription = "Has a voice note", tint = scheme.primary, modifier = Modifier.size(18.dp))
                     if (shot.pdfUri != null) Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Has a PDF", tint = scheme.secondary, modifier = Modifier.size(18.dp))
@@ -1658,6 +1752,60 @@ private fun ShotRow(
             }
         }
     }
+}
+
+/**
+ * Swipe a card right to pin or unpin it (it springs back), or left to delete it with the usual Undo.
+ * Not swipeable while selecting, or when switched off, so a sideways drag then moves between tabs.
+ */
+@Composable
+private fun SwipeCard(
+    enabled: Boolean,
+    pinned: Boolean,
+    onPin: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    // Plain remember, not saveable: a card that comes back through Undo must not come back still swiped away.
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    SwipeToDismissBox(
+        state = state,
+        modifier = modifier,
+        gesturesEnabled = enabled,
+        onDismiss = { value ->
+            if (value == SwipeToDismissBoxValue.StartToEnd) {
+                onPin()
+                scope.launch { state.reset() }
+            } else {
+                onDelete()
+            }
+        },
+        backgroundContent = {
+            val direction = state.dismissDirection
+            // Nothing behind a card at rest, or its rounded corners would show the colour.
+            if (direction != SwipeToDismissBoxValue.Settled) {
+                val pin = direction == SwipeToDismissBoxValue.StartToEnd
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(if (pin) scheme.tertiaryContainer else scheme.errorContainer)
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = if (pin) Alignment.CenterStart else Alignment.CenterEnd,
+                ) {
+                    Icon(
+                        if (!pin) Icons.Rounded.Delete else if (pinned) Icons.Rounded.StarBorder else Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = if (pin) scheme.onTertiaryContainer else scheme.onErrorContainer,
+                    )
+                }
+            }
+        },
+    ) { content() }
 }
 
 @Composable

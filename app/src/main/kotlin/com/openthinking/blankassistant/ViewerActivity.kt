@@ -725,6 +725,15 @@ private fun ViewerScreen(
     val buttons = remember { AppSettings.smartButtons(context) }
     val moves = remember { AppSettings.movedTimes(context) }
     val todosFromImages = remember { AppSettings.todoSuggestions(context) }
+    val showRemind = remember { AppSettings.viewerRemind(context) }
+    val showDone = remember { AppSettings.viewerDone(context) }
+    val showTags = remember { AppSettings.viewerTags(context) }
+    val showTodos = remember { AppSettings.viewerTodos(context) }
+    val showVoice = remember { AppSettings.viewerVoice(context) }
+    val showPin = remember { AppSettings.viewerPin(context) }
+    val showShare = remember { AppSettings.viewerShare(context) }
+    val showTextButton = remember { AppSettings.viewerText(context) }
+    val showVault = remember { AppSettings.viewerVault(context) }
     val events by produceState(emptyList<CalendarEvent>(), ocrText) {
         value = withContext(Dispatchers.Default) { ocrText?.takeIf { dates }?.let(EventParser::parse).orEmpty() }
     }
@@ -759,7 +768,7 @@ private fun ViewerScreen(
                     }
                 },
                 actions = {
-                    if (base.isNotEmpty()) {
+                    if (base.isNotEmpty() && showVault) {
                         TextButton(onClick = onVault, enabled = !moving) {
                             Icon(if (vaulted) Icons.Rounded.LockOpen else Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
@@ -820,7 +829,7 @@ private fun ViewerScreen(
                 )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // An alarm only makes sense when a time was found in the screenshot (or one is already set).
-                    if (remindAt > 0L || events.any { !it.allDay }) ReminderChip(remindAt, repeat, onRemind)
+                    if (showRemind && (remindAt > 0L || events.any { !it.allDay })) ReminderChip(remindAt, repeat, onRemind)
                     if (onOpenPdf != null) {
                         AssistChip(
                             onClick = onOpenPdf,
@@ -828,12 +837,14 @@ private fun ViewerScreen(
                             label = { Text(stringResource(R.string.chip_open_pdf)) },
                         )
                     }
-                    FilterChip(
-                        selected = done,
-                        onClick = onDone,
-                        leadingIcon = if (done) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
-                        label = { Text(stringResource(if (done) R.string.chip_done else R.string.chip_mark_done)) },
-                    )
+                    if (showDone) {
+                        FilterChip(
+                            selected = done,
+                            onClick = onDone,
+                            leadingIcon = if (done) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
+                            label = { Text(stringResource(if (done) R.string.chip_done else R.string.chip_mark_done)) },
+                        )
+                    }
                     if (events.isNotEmpty() && !promptShown) {
                         AssistChip(
                             onClick = { promptShown = true },
@@ -876,7 +887,7 @@ private fun ViewerScreen(
                         )
                     }
                 }
-                if (base.isNotEmpty()) {
+                if (base.isNotEmpty() && showTags) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         tags.forEach { tag ->
                             val remove = stringResource(R.string.tags_remove, tag.name)
@@ -902,6 +913,7 @@ private fun ViewerScreen(
                 // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
                 // Off the main thread: caption changes on every keystroke, and this scans the whole screenshot text.
                 val split by produceState(Split(emptyList(), emptyList()), caption, ocrText, transcript) {
+                    if (!showTodos) return@produceState
                     value = withContext(Dispatchers.Default) {
                         Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
                     }
@@ -911,7 +923,7 @@ private fun ViewerScreen(
                     val hidden = (dismissedTodos + keptTodos).map { it.lowercase() }.toSet()
                     split.suggested.filter { it.lowercase() !in hidden }
                 }
-                if (checklistItems.isNotEmpty() || suggestedItems.isNotEmpty()) {
+                if (showTodos && (checklistItems.isNotEmpty() || suggestedItems.isNotEmpty())) {
                     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
                             checklistItems.forEach { item ->
@@ -964,12 +976,12 @@ private fun ViewerScreen(
                         }
                     }
                 }
-                if (hasNote) NoteCard(player) { confirmDeleteNote = true } else if (onRecordNote != null) FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {
+                if (showVoice && hasNote) NoteCard(player) { confirmDeleteNote = true } else if (showVoice && onRecordNote != null) FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Add a voice note")
                 }
-                if (hasNote) TranscriptCard(transcript, transcribing) { showTranscript = true; if (transcript == null) onTranscribe() }
+                if (hasNote && showVoice) TranscriptCard(transcript, transcribing) { showTranscript = true; if (transcript == null) onTranscribe() }
                 // Floating toolbar: the main actions, with Edit as the lifted primary one.
                 // Starting "hidden" with a "visible" target plays the entrance on the first frame and keeps the layout steady.
                 val toolbarIn = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -984,7 +996,7 @@ private fun ViewerScreen(
                                 }
                             },
                         ) {
-                            IconButton(onClick = onPin) {
+                            if (showPin) IconButton(onClick = onPin) {
                                 AnimatedContent(pinned, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "pin") { isPinned ->
                                     Icon(
                                         if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
@@ -992,7 +1004,7 @@ private fun ViewerScreen(
                                     )
                                 }
                             }
-                            Box {
+                            if (showShare) Box {
                                 var shareMenu by remember { mutableStateOf(false) }
                                 IconButton(onClick = { shareMenu = true }) { Icon(Icons.Rounded.Share, contentDescription = "Share") }
                                 DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
@@ -1010,7 +1022,7 @@ private fun ViewerScreen(
                                 }
                             }
                             // Off in Settings and never read: there is nothing to show.
-                            if (readsText || ocrText != null) {
+                            if (showTextButton && (readsText || ocrText != null)) {
                                 IconButton(onClick = { showText = true; onReadText(false) }) {
                                     Icon(Icons.Rounded.TextFields, contentDescription = "Show text in image")
                                 }
