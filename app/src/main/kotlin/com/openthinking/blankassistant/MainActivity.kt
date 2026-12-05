@@ -40,14 +40,12 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
@@ -102,8 +100,7 @@ import com.openthinking.blankassistant.reminder.Digest
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.Backup
 import com.openthinking.blankassistant.storage.MemoryMeta
-import com.openthinking.blankassistant.ui.DesignConfig
-import com.openthinking.blankassistant.ui.DesignSettings
+import com.openthinking.blankassistant.ui.AppearanceSettings
 import com.openthinking.blankassistant.ui.LocalDesign
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.ui.appPrefs
@@ -350,9 +347,6 @@ private fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { appPrefs(context) }
-    var dynamic by remember { mutableStateOf(prefs.getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC)) }
-    var mode by remember { mutableStateOf(DesignSettings.read(prefs).mode) }
-    var pureBlack by remember { mutableStateOf(prefs.getBoolean(DesignConfig.KEY_PURE_BLACK, DesignConfig.DEFAULT_PURE_BLACK)) }
     var rescanNote by remember { mutableStateOf<String?>(null) }
     var groupByApp by remember { mutableStateOf(AppSettings.groupByApp(context)) }
     var hideStatusBar by remember { mutableStateOf(AppSettings.hideStatusBar(context)) }
@@ -370,7 +364,6 @@ private fun SettingsScreen(
     var quietEnd by remember { mutableStateOf(AppSettings.quietEnd(context)) }
     var pickQuiet by remember { mutableStateOf<String?>(null) } // the pref key being picked
     var powerVoice by remember { mutableStateOf(AppSettings.powerVoice(context)) }
-    val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
         "Not chosen yet"
@@ -601,36 +594,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
-                Section(
-                    "Appearance",
-                    {
-                        ThemeModeRow(mode) { mode = it; prefs.edit().putString(DesignConfig.KEY_MODE, it.name).apply() }
-                    },
-                    {
-                        SettingRow(
-                            Icons.Rounded.DarkMode, "Pure black",
-                            "Uses true black in dark mode. This can save battery on some screens.",
-                            onClick = { pureBlack = !pureBlack; prefs.edit().putBoolean(DesignConfig.KEY_PURE_BLACK, pureBlack).apply() },
-                            trailing = { Switch(checked = pureBlack, onCheckedChange = null) },
-                        )
-                    },
-                    {
-                        SettingRow(
-                            Icons.Rounded.Palette, "Wallpaper colours",
-                            if (canDynamic) "Colours follow your wallpaper." else "Needs Android 12 or later.",
-                            onClick = if (canDynamic) ({ dynamic = !dynamic; prefs.edit().putBoolean(DesignConfig.KEY_DYNAMIC, dynamic).apply() }) else null,
-                            trailing = {
-                                Switch(
-                                    checked = dynamic && canDynamic,
-                                    onCheckedChange = null,
-                                    enabled = canDynamic,
-                                )
-                            },
-                        )
-                    },
-                )
-            }
+            item { AppearanceSettings() }
             item {
                 Section(
                     "Screenshots",
@@ -853,10 +817,6 @@ private fun PasswordDialog(
         },
     )
 }
-
-@Composable
-private fun ThemeModeRow(mode: DesignConfig.ThemeMode, onChange: (DesignConfig.ThemeMode) -> Unit) =
-    ChoiceRow("Theme", DesignConfig.ThemeMode.entries.map { it to it.label }, mode, onChange)
 
 @Composable
 private fun <T> ChoiceRow(

@@ -1133,36 +1133,17 @@ class CaptureOverlayView(
 
     private class Tone(val fill: Int, val content: Int)
 
-    /**
-     * Dark Material 3 colours, seeded from the wallpaper like the app's theme ([wallpaperScheme]). If the
-     * wallpaper gives no colour we use the system palette, and with "Wallpaper colours" off or on older
-     * phones the baseline purple.
-     */
-    private class Palette(private val context: Context) {
-        private val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            appPrefs(context).getBoolean(DesignConfig.KEY_DYNAMIC, DesignConfig.DEFAULT_DYNAMIC)
-        private val scheme = if (dynamic) wallpaperScheme(context, dark = true) else null
-        private fun pick(id: Int, fallback: Long, role: ColorScheme.() -> androidx.compose.ui.graphics.Color): Int = when {
-            scheme != null -> scheme.role().toArgb()
-            dynamic -> context.getColor(id)
-            else -> fallback.toInt()
-        }
+    /** Dark Material 3 colours from the app's own theme ([appColorScheme]), so picked colours and named themes reach here too. */
+    private class Palette(context: Context) {
+        private val scheme = appColorScheme(context, dark = true)
+        private fun pick(role: ColorScheme.() -> androidx.compose.ui.graphics.Color): Int = scheme.role().toArgb()
 
-        val surfaceHigh = pick(android.R.color.system_neutral1_800, 0xFF2B2930) { surfaceContainerHigh }
-        val onSurface = pick(android.R.color.system_neutral1_100, 0xFFE6E0E9) { onSurface }
+        val surfaceHigh = pick { surfaceContainerHigh }
+        val onSurface = pick { onSurface }
         val ripple = onSurface and 0x00FFFFFF or 0x33000000
-        val primary = Tone(
-            pick(android.R.color.system_accent1_200, 0xFFD0BCFF) { primary },
-            pick(android.R.color.system_accent1_800, 0xFF381E72) { onPrimary },
-        )
-        val secondary = Tone(
-            pick(android.R.color.system_accent2_700, 0xFF4A4458) { secondaryContainer },
-            pick(android.R.color.system_accent2_100, 0xFFE8DEF8) { onSecondaryContainer },
-        )
-        val tertiary = Tone(
-            pick(android.R.color.system_accent3_700, 0xFF633B48) { tertiaryContainer },
-            pick(android.R.color.system_accent3_100, 0xFFFFD8E4) { onTertiaryContainer },
-        )
+        val primary = Tone(pick { primary }, pick { onPrimary })
+        val secondary = Tone(pick { secondaryContainer }, pick { onSecondaryContainer })
+        val tertiary = Tone(pick { tertiaryContainer }, pick { onTertiaryContainer })
         val error = Tone(0xFFF2B8B5.toInt(), 0xFF601410.toInt()) // red stays red: it means "recording"
     }
 
