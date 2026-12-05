@@ -15,7 +15,9 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,6 +35,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -343,6 +351,19 @@ class MainActivity : ComponentActivity() {
 
 private const val REPO = "https://github.com/RomanticTinkerer/Thinking-Space"
 
+/** The submenus of Settings, in menu order. [group] is the heading they sit under on the main menu. */
+private enum class Page(val group: String, val title: String, val icon: ImageVector, val summary: String) {
+    Assistant("General", "Assistant", Icons.Rounded.AutoAwesome, "Default assistant, the power button and permissions."),
+    Features("General", "Features", Icons.Rounded.Tune, "Text in images, smart buttons, dates, to-dos and voice notes."),
+    Appearance("General", "Appearance", Icons.Rounded.Palette, "Theme, colours and descriptions."),
+    Reminders("General", "Reminders and calendar", Icons.Rounded.Alarm, "Morning summary, quiet hours and calendar events."),
+    Gallery("Screens", "Gallery", Icons.Rounded.PhotoLibrary, "What the gallery shows, its tabs and swipes."),
+    Memory("Screens", "Memory screen", Icons.Rounded.Image, "The chips and buttons on an open memory."),
+    Capture("Screens", "Capture and screenshots", Icons.Rounded.Crop, "The capture screen, how screenshots are saved and read."),
+    Backup("More", "Backup", Icons.Rounded.Backup, "Back up and restore everything."),
+    About("More", "About", Icons.Rounded.Info, "Version, source code and licences."),
+}
+
 @Composable
 private fun SettingsScreen(
     isDefault: Boolean,
@@ -388,6 +409,8 @@ private fun SettingsScreen(
     var pickQuiet by remember { mutableStateOf<String?>(null) } // the pref key being picked
     var powerVoice by remember { mutableStateOf(AppSettings.powerVoice(context)) }
     var showDescriptions by remember { mutableStateOf(AppSettings.showDescriptions(context)) }
+    var page by rememberSaveable { mutableStateOf<Page?>(null) }
+    BackHandler(enabled = page != null) { page = null }
 
     val calendarSummary = if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
         "Not chosen yet"
@@ -421,10 +444,10 @@ private fun SettingsScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("Settings") },
-                subtitle = { Text("Thinking Space") },
+                title = { Text(page?.title ?: "Settings") },
+                subtitle = { Text(if (page == null) "Thinking Space" else "Settings") },
                 navigationIcon = {
-                    FilledTonalIconButton(onClick = onBack) {
+                    FilledTonalIconButton(onClick = { if (page != null) page = null else onBack() }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -433,6 +456,7 @@ private fun SettingsScreen(
         },
     ) { padding ->
         CompositionLocalProvider(LocalShowDescriptions provides showDescriptions) {
+        AnimatedContent(page, label = "settings page") { p ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -443,20 +467,25 @@ private fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            item {
-                Section(
-                    "This screen",
-                    {
-                        SettingRow(
-                            Icons.AutoMirrored.Rounded.Notes, "Show descriptions",
-                            "A line under each setting that says what it does.",
-                            onClick = { showDescriptions = !showDescriptions; prefs.edit().putBoolean(AppSettings.SHOW_DESCRIPTIONS, showDescriptions).apply() },
-                            trailing = { Switch(checked = showDescriptions, onCheckedChange = null) },
+            if (p == null) {
+                Page.entries.groupBy { it.group }.forEach { (group, entries) ->
+                    item {
+                        Section(
+                            group,
+                            *entries.map { entry ->
+                                @Composable {
+                                    SettingRow(
+                                        entry.icon, entry.title, entry.summary,
+                                        onClick = { page = entry },
+                                        trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
+                                    )
+                                }
+                            }.toTypedArray(),
                         )
-                    },
-                )
+                    }
+                }
             }
-            item {
+            if (p == Page.Assistant) item {
                 Section(
                     "Assistant",
                     {
@@ -520,7 +549,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.Features) item {
                 Section(
                     "Features",
                     {
@@ -594,7 +623,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.Gallery) item {
                 Section(
                     "Gallery",
                     { FeatureRow(Icons.Rounded.Insights, "Memory count", AppSettings.GAL_HERO, "The card at the top with how many memories, pins and voice notes you have.") },
@@ -606,6 +635,14 @@ private fun SettingsScreen(
                     { FeatureRow(Icons.Rounded.PictureAsPdf, "PDFs tab", AppSettings.GAL_PDF_TAB) },
                     { FeatureRow(Icons.Rounded.Mic, "Voice notes tab", AppSettings.GAL_VOICE_TAB) },
                     { FeatureRow(Icons.Rounded.Person, "Tab for each person", AppSettings.GAL_PEOPLE_TABS) },
+                    {
+                        SettingRow(
+                            Icons.Rounded.Apps, "Tab for each app",
+                            "Adds a tab in the gallery for every app you took a screenshot in.",
+                            onClick = { groupByApp = !groupByApp; prefs.edit().putBoolean(AppSettings.GROUP_BY_APP, groupByApp).apply() },
+                            trailing = { Switch(checked = groupByApp, onCheckedChange = null) },
+                        )
+                    },
                     { FeatureRow(Icons.Rounded.Checklist, "To-dos", AppSettings.GAL_TODOS, "The dock at the bottom that switches to the list of to-dos.") },
                     { FeatureRow(Icons.Rounded.Add, "New note buttons", AppSettings.GAL_NEW_BUTTONS, "The buttons for a new note, to-do or voice note.") },
                     { FeatureRow(Icons.Rounded.HourglassTop, "Reading progress", AppSettings.GAL_PROGRESS, "Shows how many screenshots and voice notes are still being read.") },
@@ -615,7 +652,7 @@ private fun SettingsScreen(
                     { FeatureRow(Icons.Rounded.SwipeLeft, "Swipe cards", AppSettings.GAL_SWIPE_CARDS, "Swipe a card right to pin or unpin it, or left to delete it (with Undo).") },
                 )
             }
-            item {
+            if (p == Page.Memory) item {
                 Section(
                     "Memory screen",
                     { FeatureRow(Icons.Rounded.Alarm, "Reminder chip", AppSettings.VIEW_REMIND) },
@@ -629,7 +666,7 @@ private fun SettingsScreen(
                     { FeatureRow(Icons.Rounded.Lock, "Vault button", AppSettings.VIEW_VAULT) },
                 )
             }
-            item {
+            if (p == Page.Capture) item {
                 Section(
                     "Capture screen",
                     { FeatureRow(Icons.Rounded.Star, "Pin chip", AppSettings.CAP_PIN) },
@@ -642,7 +679,7 @@ private fun SettingsScreen(
                     { FeatureRow(Icons.Rounded.Mic, "Voice note button", AppSettings.CAP_RECORD) },
                 )
             }
-            item {
+            if (p == Page.Reminders) item {
                 Section(
                     "Morning summary",
                     {
@@ -663,7 +700,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.Reminders) item {
                 Section(
                     "Quiet hours",
                     {
@@ -682,18 +719,23 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item { AppearanceSettings() }
-            item {
+            if (p == Page.Appearance) item { AppearanceSettings() }
+            if (p == Page.Appearance) item {
                 Section(
-                    "Screenshots",
+                    "Settings",
                     {
                         SettingRow(
-                            Icons.Rounded.Apps, "Tab for each app",
-                            "Adds a tab in the gallery for every app you took a screenshot in.",
-                            onClick = { groupByApp = !groupByApp; prefs.edit().putBoolean(AppSettings.GROUP_BY_APP, groupByApp).apply() },
-                            trailing = { Switch(checked = groupByApp, onCheckedChange = null) },
+                            Icons.AutoMirrored.Rounded.Notes, "Show descriptions",
+                            "A line under each setting that says what it does.",
+                            onClick = { showDescriptions = !showDescriptions; prefs.edit().putBoolean(AppSettings.SHOW_DESCRIPTIONS, showDescriptions).apply() },
+                            trailing = { Switch(checked = showDescriptions, onCheckedChange = null) },
                         )
                     },
+                )
+            }
+            if (p == Page.Capture) item {
+                Section(
+                    "Screenshots",
                     {
                         SettingRow(
                             Icons.Rounded.Info, "Hide the status bar",
@@ -712,7 +754,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.Capture) item {
                 Section(
                     "Text in screenshots",
                     {
@@ -732,7 +774,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.Reminders) item {
                 Section(
                     "Calendar",
                     {
@@ -760,7 +802,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.Backup) item {
                 val lastBackupText = if (lastBackup > 0L) {
                     SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackup))
                 } else {
@@ -792,7 +834,7 @@ private fun SettingsScreen(
                     },
                 )
             }
-            item {
+            if (p == Page.About) item {
                 Section(
                     "About",
                     { SettingRow(Icons.Rounded.Info, "Version", status = version) },
@@ -806,6 +848,7 @@ private fun SettingsScreen(
                     },
                 )
             }
+        }
         }
         }
     }
