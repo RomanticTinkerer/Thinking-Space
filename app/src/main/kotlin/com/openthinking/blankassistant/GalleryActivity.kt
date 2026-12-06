@@ -2,6 +2,9 @@
 
 package com.openthinking.blankassistant
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -241,6 +244,14 @@ class GalleryActivity : ComponentActivity() {
         layout = GalleryLayout.entries.firstOrNull { it.name == AppSettings.prefs(this).getString(AppSettings.LAYOUT, null) } ?: GalleryLayout.Staggered
         byDeadline = appPrefs(this).getBoolean(PREF_TODO_BY_DEADLINE, false)
         noteOpen = intent.getBooleanExtra(EXTRA_NEW_NOTE, false) || intent.getStringExtra(EXTRA_NEW_NOTE) == "true" // the "New note" launcher shortcut
+        // "Notify about new to-dos" is on by default, so ask once for the right to post notifications (Android 13+).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && AppSettings.todoNotify(this) &&
+            !appPrefs(this).getBoolean(PREF_ASKED_NOTIFY, false) &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            appPrefs(this).edit().putBoolean(PREF_ASKED_NOTIFY, true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        }
         setContent {
             OtsTheme {
                 GalleryScreen(
@@ -560,6 +571,7 @@ private val thumbs = LruCache<Uri, ImageBitmap>(80)
 
 internal const val EXTRA_NEW_NOTE = "new_note"
 private const val PREF_TODO_BY_DEADLINE = "todo_by_deadline"
+private const val PREF_ASKED_NOTIFY = "asked_todo_notify"
 private const val VAULT = "vault"
 
 /** True from a vault unlock until the app leaves the screen. The gallery and the viewer both read it. */

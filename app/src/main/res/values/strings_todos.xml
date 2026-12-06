@@ -5,4 +5,11 @@
     <string name="todo_action_dismiss">Not a to-do</string>
     <string name="todo_action_delete">Delete to-do</string>
     <string name="todo_deleted">To-do deleted</string>
+    <string name="todo_action_hide">Hide</string>
+    <string name="notif_channel_todos">New to-dos</string>
+    <plurals name="notif_todos_title">
+        <item quantity="one">To-do found</item>
+        <item quantity="other">%d to-dos found</item>
+    </plurals>
+    <string name="notif_todos_more">%d more in the app</string>
 </resources>

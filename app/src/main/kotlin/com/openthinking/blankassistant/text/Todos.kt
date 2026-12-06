@@ -90,6 +90,15 @@ object Todos {
     }
 
     /**
+     * What a "To-do found" notification lists: every open suggestion, but only when at least one of them is not in
+     * [told] (the lowercase items notified before). Empty means nothing new, so no notification.
+     */
+    fun toNotify(split: Split, kept: Set<String>, dismissed: Set<String>, told: Set<String>): List<String> {
+        val open = shown(split, kept, dismissed).second
+        return if (open.any { it.lowercase() !in told }) open else emptyList()
+    }
+
+    /**
      * When the to-do's own words say it is due, or null. A date with no time means the start of that day here
      * (calendar all-day events are stored as UTC midnight, which would be the wrong day west of UTC).
      * The added "due" is the cue EventParser needs before it trusts words like "Friday".

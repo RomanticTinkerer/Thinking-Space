@@ -54,7 +54,9 @@ import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
@@ -402,6 +404,7 @@ private fun SettingsScreen(
     var smartIntents by remember { mutableStateOf(AppSettings.smartIntents(context)) }
     val hasBrain = remember { Brain.available(context) }
     var digest by remember { mutableStateOf(AppSettings.digest(context)) }
+    var todoNotify by remember { mutableStateOf(AppSettings.todoNotify(context)) }
     var digestMinute by remember { mutableStateOf(AppSettings.digestMinute(context)) }
     var pickDigestTime by remember { mutableStateOf(false) }
     var quiet by remember { mutableStateOf(AppSettings.quiet(context)) }
@@ -584,6 +587,18 @@ private fun SettingsScreen(
                         )
                     },
                     {
+                        SettingRow(
+                            Icons.Rounded.NotificationsActive, "Notify about new to-dos",
+                            "A notification when a new screenshot has a to-do in it, with Add and Hide right there.",
+                            onClick = {
+                                todoNotify = !todoNotify
+                                prefs.edit().putBoolean(AppSettings.TODO_NOTIFY, todoNotify).apply()
+                                if (todoNotify && !hasNotification) onNotification()
+                            },
+                            trailing = { Switch(checked = todoNotify, onCheckedChange = null) },
+                        )
+                    },
+                    {
                         FeatureRow(
                             Icons.Rounded.DeleteSweep, "Delete to-dos once done", AppSettings.DELETE_DONE_TODOS,
                             "Ticking a to-do deletes it instead of keeping it crossed out. Your note and screenshot stay as they are.",
@@ -602,6 +617,12 @@ private fun SettingsScreen(
                             "Runs on your phone, English only, so voice notes are searchable. Off: notes stay audio only.",
                             onClick = { transcribe = !transcribe; prefs.edit().putBoolean(Transcriber.PREF_KEY, transcribe).apply() },
                             trailing = { Switch(checked = transcribe, onCheckedChange = null) },
+                        )
+                    },
+                    {
+                        FeatureRow(
+                            Icons.Rounded.GraphicEq, "Moving shape on voice notes", AppSettings.VOICE_SHAPE,
+                            "The shape that moves with your voice while you record a voice note. Off: a still screen.",
                         )
                     },
                     {

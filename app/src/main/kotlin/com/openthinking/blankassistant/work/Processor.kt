@@ -8,6 +8,7 @@ import com.openthinking.blankassistant.llm.Brain
 import com.openthinking.blankassistant.llm.Intent as BrainIntent
 import com.openthinking.blankassistant.ocr.TextReader
 import com.openthinking.blankassistant.reminder.Reminders
+import com.openthinking.blankassistant.reminder.TodoNotices
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.CaptureStore.Shot
@@ -43,7 +44,10 @@ object Processor {
         val meta = MemoryMeta(context)
         return drain(ocrLane, wait, list, stop, step, { meta.ocr(it.baseName) }, { TextReader(context).takeIf { it.loaded } }) { reader, shot ->
             // A screenshot we could not decode stays unscanned and is retried next time.
-            read(context, reader, shot.uri, shot.pdfUri)?.also { meta.setOcr(shot.baseName, it) }
+            read(context, reader, shot.uri, shot.pdfUri)?.also {
+                meta.setOcr(shot.baseName, it)
+                TodoNotices.check(context, shot.uri, shot.baseName)
+            }
         }
     }
 

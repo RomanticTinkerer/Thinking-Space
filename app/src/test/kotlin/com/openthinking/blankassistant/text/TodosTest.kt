@@ -28,6 +28,21 @@ class TodosTest {
         assertTrue(Todos.parse("Meeting moved to Friday\nCall\nWhat should we buy?\nOrder #1234 delivered").isEmpty())
     }
 
+    @Test fun notifiesOnlyWhenSomethingIsNew() {
+        val split = Todos.split(listOf("buy milk"), "To do: renew passport\nTo do: call the bank\nTo do: pay rent")
+        // Direct to-dos are never asked about; dismissed and kept ones are gone from the list.
+        assertEquals(
+            listOf("Renew passport", "Call the bank"),
+            Todos.toNotify(split, kept = setOf("Pay rent"), dismissed = emptySet(), told = emptySet()),
+        )
+        // One new item lists every open one again, so the notification can replace the old one.
+        assertEquals(
+            listOf("Renew passport", "Call the bank", "Pay rent"),
+            Todos.toNotify(split, emptySet(), emptySet(), told = setOf("renew passport", "call the bank")),
+        )
+        assertEquals(emptyList<String>(), Todos.toNotify(split, emptySet(), setOf("Pay rent"), told = setOf("renew passport", "call the bank")))
+    }
+
     @Test fun splitSeparatesDirectAndSuggested() {
         val split = Todos.split(listOf("Buy milk"), "Shopping list:\n1. Buy milk\n2. Call mom")
         assertEquals(listOf("Buy milk"), split.direct)

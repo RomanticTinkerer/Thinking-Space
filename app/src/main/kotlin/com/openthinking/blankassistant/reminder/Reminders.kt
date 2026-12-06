@@ -372,6 +372,7 @@ object Reminders {
                     context.getSystemService(NotificationManager::class.java)?.cancel(base.hashCode())
                 }
                 ACTION_SNOOZED -> notify(context, image, base)
+                TodoNotices.ACTION_ADD, TodoNotices.ACTION_HIDE -> TodoNotices.answer(context, intent, base)
                 ACTION_ACCEPT_SUGGESTION -> {
                     val at = intent.getLongExtra(EXTRA_AT, 0L)
                     val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()

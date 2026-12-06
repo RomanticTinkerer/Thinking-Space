@@ -25,6 +25,8 @@ object AppSettings {
     const val FEAT_TODOS = "feat_todos"
     const val FEAT_TODAY = "feat_today"
     const val DELETE_DONE_TODOS = "delete_done_todos"
+    const val TODO_NOTIFY = "todo_notify"
+    const val VOICE_SHAPE = "ui_voice_shape"
     const val SHOW_DESCRIPTIONS = "show_descriptions"
 
     // Parts of the screens, each with its own switch. All on by default.
@@ -120,6 +122,12 @@ object AppSettings {
 
     /** To-do suggestions, waiting-on items and payment requests from screenshot text. */
     fun todoSuggestions(context: Context) = prefs(context).getBoolean(FEAT_TODOS, true)
+
+    /** A notification asking to add to-dos newly found in a screenshot. */
+    fun todoNotify(context: Context) = prefs(context).getBoolean(TODO_NOTIFY, true)
+
+    /** The moving shape on the voice note screen. */
+    fun voiceShape(context: Context) = prefs(context).getBoolean(VOICE_SHAPE, true)
 
     /** The Today strip at the top of the gallery. */
     fun todayStrip(context: Context) = prefs(context).getBoolean(FEAT_TODAY, true)

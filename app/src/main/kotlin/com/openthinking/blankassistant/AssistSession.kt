@@ -37,6 +37,7 @@ import com.openthinking.blankassistant.events.reminderOptions
 import com.openthinking.blankassistant.events.whenText
 import com.openthinking.blankassistant.ocr.TextReader
 import com.openthinking.blankassistant.reminder.Reminders
+import com.openthinking.blankassistant.reminder.TodoNotices
 import com.openthinking.blankassistant.storage.CaptureStore
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.MemoryMeta
@@ -505,7 +506,10 @@ class AssistSession(sessionContext: Context) :
         meta.setPinned(base, pinned) // after an edit it can also be unpinned again
         meta.setCaption(base, textNote) // after an edit the field starts with the caption, so this keeps or changes it
         // Saves the gallery from reading the same screenshot again. Still null if the user was quicker than the reader.
-        ocrText?.let { meta.setOcr(base, it) }
+        ocrText?.let {
+            meta.setOcr(base, it)
+            TodoNotices.check(context, uri, base)
+        }
         sourceApp?.let { meta.setApp(base, it) }
         if (eventRemindAt > 0L) {
             event?.let { if (meta.caption(base).isBlank()) meta.setCaption(base, it.title) }
