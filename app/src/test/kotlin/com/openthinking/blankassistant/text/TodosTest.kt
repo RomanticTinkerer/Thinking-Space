@@ -122,4 +122,14 @@ class TodosTest {
         assertEquals(listOf(Promise("Pay $20", "Priya")), split.waiting)
         assertTrue(split.suggested.isEmpty())
     }
+
+    @Test fun shownAppliesKeptAndDeleted() {
+        val split = Split(direct = listOf("Buy milk", "Call mom"), suggested = listOf("Pay rent", "Book tickets", "Renew passport"))
+        val (checklist, open) = Todos.shown(split, kept = setOf("Pay rent", "Book tickets"), dismissed = setOf("buy milk", "Renew passport"))
+        // A deleted direct to-do is gone (any case), kept suggestions join the checklist, dismissed ones leave the suggestions.
+        assertEquals(listOf("Call mom", "Pay rent", "Book tickets"), checklist)
+        assertTrue(open.isEmpty())
+        // Undo of a delete clears the state, so the item is back where it was.
+        assertEquals(listOf("Buy milk", "Call mom") to listOf("Pay rent", "Book tickets", "Renew passport"), Todos.shown(split, emptySet(), emptySet()))
+    }
 }

@@ -87,6 +87,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -280,6 +284,7 @@ class ViewerActivity : ComponentActivity() {
                             val name = base
                             metaIo.execute {
                                 meta.setTodoState(name, item, state)
+                                TodayWidget.refresh(this@ViewerActivity)
                                 val kept = meta.keptTodos(name)
                                 val dismissed = meta.dismissedTodos(name)
                                 runOnUiThread {
@@ -757,8 +762,23 @@ private fun ViewerScreen(
     }
     var promptShown by remember { mutableStateOf(false) }
     LaunchedEffect(events.isNotEmpty()) { if (events.isNotEmpty()) promptShown = true }
+    // Deleting a to-do only hides it (the dismissed state); the caption, transcript and image stay. Undo puts the old state back.
+    val deleteDone = remember { AppSettings.deleteDoneTodos(context) }
+    val snackbar = remember { SnackbarHostState() }
+    val deletedMsg = stringResource(R.string.todo_deleted)
+    fun deleteTodo(item: String) {
+        val before = if (item in keptTodos) MemoryMeta.STATE_KEPT else null
+        onTodoState(item, MemoryMeta.STATE_DISMISSED)
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(deletedMsg, actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) onTodoState(item, before)
+        }
+    }
+    fun onTick(item: String, done: Boolean) = if (done && deleteDone) deleteTodo(item) else onTodo(item, done)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {},
@@ -918,23 +938,27 @@ private fun ViewerScreen(
                         Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
                     }
                 }
-                val checklistItems = remember(split.direct, keptTodos) { (split.direct + keptTodos).distinct() }
-                val suggestedItems = remember(split.suggested, dismissedTodos, keptTodos) {
-                    val hidden = (dismissedTodos + keptTodos).map { it.lowercase() }.toSet()
-                    split.suggested.filter { it.lowercase() !in hidden }
-                }
+                val (checklistItems, suggestedItems) = remember(split, keptTodos, dismissedTodos) { Todos.shown(split, keptTodos, dismissedTodos) }
                 if (showTodos && (checklistItems.isNotEmpty() || suggestedItems.isNotEmpty())) {
                     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
                             checklistItems.forEach { item ->
                                 val done = item in doneTodos
-                                Row(Modifier.fillMaxWidth().clickable { onTodo(item, !done) }, verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = done, onCheckedChange = { onTodo(item, it) })
+                                Row(Modifier.fillMaxWidth().clickable { onTick(item, !done) }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = done, onCheckedChange = { onTick(item, it) })
                                     Text(
                                         item,
+                                        modifier = Modifier.weight(1f),
                                         textDecoration = if (done) TextDecoration.LineThrough else null,
                                         color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                                     )
+                                    IconButton(onClick = { deleteTodo(item) }) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = stringResource(R.string.todo_action_delete),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                             if (suggestedItems.isNotEmpty()) {

@@ -79,6 +79,17 @@ object Todos {
     }
 
     /**
+     * What the user sees after their own choices: the checklist (direct plus added suggestions) and the suggestions still open.
+     * Dismissed items are gone from both, which is how a deleted to-do stays deleted. Matching ignores case.
+     */
+    fun shown(split: Split, kept: Set<String>, dismissed: Set<String>): Pair<List<String>, List<String>> {
+        val gone = dismissed.mapTo(HashSet()) { it.lowercase() }
+        val checklist = (split.direct + kept).distinct().filter { it.lowercase() !in gone }
+        val decided = gone + kept.map { it.lowercase() }
+        return checklist to split.suggested.filter { it.lowercase() !in decided }
+    }
+
+    /**
      * When the to-do's own words say it is due, or null. A date with no time means the start of that day here
      * (calendar all-day events are stored as UTC midnight, which would be the wrong day west of UTC).
      * The added "due" is the cue EventParser needs before it trusts words like "Friday".

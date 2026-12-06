@@ -306,7 +306,10 @@ class GalleryActivity : ComponentActivity() {
                         }
                     },
                     onTodoState = { shot, item, state ->
-                        io.execute { MemoryMeta(this).setTodoState(shot.baseName, item, state) }
+                        io.execute {
+                            MemoryMeta(this).setTodoState(shot.baseName, item, state)
+                            TodayWidget.refresh(this)
+                        }
                         shots = shots?.map {
                             if (it.baseName != shot.baseName) it
                             else it.copy(
@@ -352,6 +355,7 @@ class GalleryActivity : ComponentActivity() {
             swipeCards = AppSettings.gallerySwipeCards(this),
         )
         todosFromImages = AppSettings.todoSuggestions(this) // before reload, which splits the to-dos
+        deleteDoneTodos = AppSettings.deleteDoneTodos(this)
         thumbs.evictAll()
         io.execute(::reload)
     }
@@ -608,13 +612,16 @@ private var exportHandoff: List<Shot> = emptyList()
 /** Off in Settings: screenshot text gives no to-do suggestions, waiting-on items or payment requests. Set on resume. */
 private var todosFromImages = true
 
+/** On in Settings: ticking a to-do deletes it. Set on resume. */
+private var deleteDoneTodos = false
+
 /** Same split as the viewer: the user's own words are to-dos, screenshot-only ones wait as suggestions until added or hidden. */
 private fun Shot.withTodos(): Shot {
     val split = Todos.split(listOf(caption, transcript), if (todosFromImages) ocrText else "")
-    val hidden = (keptTodos + dismissedTodos).map { it.lowercase() }.toSet()
+    val (checklist, open) = Todos.shown(split, keptTodos, dismissedTodos)
     return copy(
-        todos = (split.direct + keptTodos).distinct(),
-        suggested = split.suggested.filter { it.lowercase() !in hidden },
+        todos = checklist,
+        suggested = open,
         waiting = split.waiting.map { it.label },
     )
 }
@@ -769,9 +776,20 @@ private fun GalleryScreen(
             if (result == SnackbarResult.ActionPerformed) undo()
         }
     }
+    // Deleting only hides the item (the dismissed state), so the memory's own text never changes. Undo puts the old state back.
+    val deletedMsg = stringResource(R.string.todo_deleted)
+    val onDeleteTodo: (Shot, String) -> Unit = { shot, item ->
+        val before = if (item in shot.keptTodos) MemoryMeta.STATE_KEPT else null
+        onTodoState(shot, item, MemoryMeta.STATE_DISMISSED)
+        offerUndo(deletedMsg) { onTodoState(shot, item, before) }
+    }
     val onTickTodo: (Shot, String, Boolean) -> Unit = { shot, item, done ->
-        onTodo(shot, item, done)
-        offerUndo(if (done) "Marked done" else "Marked not done") { onTodo(shot, item, !done) }
+        if (done && deleteDoneTodos && item in shot.todos) {
+            onDeleteTodo(shot, item)
+        } else {
+            onTodo(shot, item, done)
+            offerUndo(if (done) "Marked done" else "Marked not done") { onTodo(shot, item, !done) }
+        }
     }
     val addedMsg = stringResource(R.string.dock_todo_added)
     val hiddenMsg = stringResource(R.string.dock_todo_hidden)
@@ -941,7 +959,7 @@ private fun GalleryScreen(
     ) { padding ->
         when {
             shots == null || today == null -> Unit
-            section == Section.Todos -> TodoList(shots, tags, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onSuggestion)
+            section == Section.Todos -> TodoList(shots, tags, dues, now, byDeadline, onByDeadline, loadThumb, padding, onOpen, onTickTodo, onDeleteTodo, onSuggestion)
             shots.isEmpty() && vault.isEmpty() -> EmptyState(isDefault, onSetDefault, onSetup, Modifier.padding(padding))
             else -> {
             // Swipe sideways for the next or previous tab, never into a locked vault. A swipe that starts on a card
@@ -1199,6 +1217,7 @@ private fun TodoList(
     padding: PaddingValues,
     onOpen: (Shot) -> Unit,
     onTodo: (Shot, String, Boolean) -> Unit,
+    onDelete: (Shot, String) -> Unit,
     onSuggestion: (Shot, String, Int) -> Unit,
 ) {
     // A to-do's own date wins, else the memory's reminder.
@@ -1293,7 +1312,7 @@ private fun TodoList(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(checked = done, onCheckedChange = { onTodo(shot, item, it) })
-                            Column {
+                            Column(Modifier.weight(1f)) {
                                 Text(
                                     item,
                                     style = MaterialTheme.typography.bodyLarge,
@@ -1308,6 +1327,13 @@ private fun TodoList(
                                         color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            }
+                            IconButton(onClick = { onDelete(shot, item) }) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = stringResource(R.string.todo_action_delete),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }

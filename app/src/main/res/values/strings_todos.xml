@@ -3,4 +3,6 @@
     <string name="todo_found_in_screenshot">Found in the screenshot</string>
     <string name="todo_action_add">Add</string>
     <string name="todo_action_dismiss">Not a to-do</string>
+    <string name="todo_action_delete">Delete to-do</string>
+    <string name="todo_deleted">To-do deleted</string>
 </resources>

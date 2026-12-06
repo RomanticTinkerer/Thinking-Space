@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.EventNote
@@ -584,6 +585,13 @@ private fun SettingsScreen(
                     },
                     {
                         FeatureRow(
+                            Icons.Rounded.DeleteSweep, "Delete to-dos once done", AppSettings.DELETE_DONE_TODOS,
+                            "Ticking a to-do deletes it instead of keeping it crossed out. Your note and screenshot stay as they are.",
+                            default = false,
+                        )
+                    },
+                    {
+                        FeatureRow(
                             Icons.Rounded.Today, "Today strip", AppSettings.FEAT_TODAY,
                             "Shows what is due today at the top of the gallery. Off: hidden, and nothing is worked out for it.",
                         )
@@ -1001,11 +1009,11 @@ private fun Section(title: String, vararg rows: @Composable () -> Unit) {
     }
 }
 
-/** A feature switch from [AppSettings], on by default. */
+/** A feature switch from [AppSettings], on by default unless [default] says otherwise. */
 @Composable
-private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: String? = null) {
+private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: String? = null, default: Boolean = true) {
     val prefs = appPrefs(LocalContext.current)
-    var on by remember { mutableStateOf(prefs.getBoolean(key, true)) }
+    var on by remember { mutableStateOf(prefs.getBoolean(key, default)) }
     SettingRow(
         icon, title, subtitle,
         onClick = { on = !on; prefs.edit().putBoolean(key, on).apply() },

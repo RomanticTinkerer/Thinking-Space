@@ -80,7 +80,8 @@ object Digest {
         for ((base, m) in rows) {
             if (base !in live) continue
             val caption = m.caption.orEmpty()
-            val items = (Todos.split(listOf(caption, m.transcript.orEmpty()), if (fromImages) m.ocr.orEmpty() else "").direct + m.kept).distinct()
+            val split = Todos.split(listOf(caption, m.transcript.orEmpty()), if (fromImages) m.ocr.orEmpty() else "")
+            val items = Todos.shown(split, m.kept, m.dismissed).first
             if (m.remindAt > 0) {
                 val title = Titles.of(caption, m.ocr) ?: items.firstOrNull() ?: fallback
                 reminders += Entry(base, title, m.remindAt, Kind.REMINDER)

@@ -24,6 +24,7 @@ object AppSettings {
     const val FEAT_MOVES = "feat_moves"
     const val FEAT_TODOS = "feat_todos"
     const val FEAT_TODAY = "feat_today"
+    const val DELETE_DONE_TODOS = "delete_done_todos"
     const val SHOW_DESCRIPTIONS = "show_descriptions"
 
     // Parts of the screens, each with its own switch. All on by default.
@@ -122,6 +123,9 @@ object AppSettings {
 
     /** The Today strip at the top of the gallery. */
     fun todayStrip(context: Context) = prefs(context).getBoolean(FEAT_TODAY, true)
+
+    /** Ticking a to-do deletes it instead of leaving it ticked. Off by default. */
+    fun deleteDoneTodos(context: Context) = prefs(context).getBoolean(DELETE_DONE_TODOS, false)
 
     /** The grey line explaining each Settings row. Off by default; live status lines show either way. */
     fun showDescriptions(context: Context) = prefs(context).getBoolean(SHOW_DESCRIPTIONS, false)
