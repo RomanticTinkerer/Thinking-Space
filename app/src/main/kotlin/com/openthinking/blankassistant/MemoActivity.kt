@@ -5,19 +5,26 @@ package com.openthinking.blankassistant
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,22 +35,33 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.Morph
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.audio.RecordingService
 import com.openthinking.blankassistant.audio.VoiceNoteRecorder
@@ -55,18 +73,20 @@ import com.openthinking.blankassistant.work.ProcessJob
 import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
-import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
  * Records a voice memo with no screenshot: opened from the launcher shortcut or the Quick Settings tile.
- * Starts at once, shows the time and a live level meter, and saves a memo card with the recording on Save.
+ * Starts at once, shows the time over a shape that breathes and reacts to the mic level,
+ * and saves a memo card with the recording on Save.
  */
 class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
 
     private var recorder: VoiceNoteRecorder? = null
-    private var duration by mutableLongStateOf(0L)
-    private val levels = mutableStateListOf<Float>()
+    // Whole seconds, so the screen recomposes once a second rather than on every mic tick.
+    private var seconds by mutableLongStateOf(0L)
+    // Latest mic level, 0 to 1. Only read in the draw phase.
+    private var level by mutableFloatStateOf(0f)
     private var saving by mutableStateOf(false)
     private var cancelled = false
     // Set when recording a note for an existing screenshot instead of a standalone memo.
@@ -78,8 +98,8 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
         setContent {
             OtsTheme(forceDark = true) {
                 MemoScreen(
-                    duration = duration,
-                    levels = levels,
+                    seconds = seconds,
+                    level = { level },
                     saving = saving,
                     forNote = noteFor != null,
                     onSave = { recorder?.stop() },
@@ -113,9 +133,8 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
     }
 
     override fun onProgress(durationMs: Long, amplitude: Int) {
-        duration = durationMs
-        levels.add(sqrt((amplitude / MAX_AMPLITUDE).coerceIn(0f, 1f))) // sqrt: speech sits low on a linear scale
-        while (levels.size > BARS) levels.removeAt(0)
+        seconds = durationMs / 1000
+        level = sqrt((amplitude / MAX_AMPLITUDE).coerceIn(0f, 1f)) // sqrt: speech sits low on a linear scale
     }
 
     override fun onFinished(file: File, durationMs: Long) {
@@ -158,15 +177,14 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
     companion object {
         const val EXTRA_NOTE_FOR = "note_for"
         const val EXTRA_AUTOSTART = "autostart"
-        private const val BARS = 36
         private const val MAX_AMPLITUDE = 32767f
     }
 }
 
 @Composable
 private fun MemoScreen(
-    duration: Long,
-    levels: List<Float>,
+    seconds: Long,
+    level: () -> Float,
     saving: Boolean,
     forNote: Boolean,
     onSave: () -> Unit,
@@ -179,27 +197,16 @@ private fun MemoScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         Text("Voice note", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            String.format(Locale.US, "%d:%02d", duration / 60_000, duration / 1000 % 60),
-            style = MaterialTheme.typography.displayLargeEmphasized,
-            color = scheme.onSurface,
-        )
-        Spacer(Modifier.height(32.dp))
-        Canvas(Modifier.fillMaxWidth().height(96.dp)) {
-            val slot = size.width / 36f
-            val bar = slot * 0.5f
-            levels.forEachIndexed { i, level ->
-                val h = max(level * size.height, bar)
-                drawRoundRect(
-                    color = scheme.primary,
-                    topLeft = Offset(size.width - slot * (levels.size - i) + (slot - bar) / 2f, (size.height - h) / 2f),
-                    size = Size(bar, h),
-                    cornerRadius = CornerRadius(bar / 2f),
-                )
-            }
+        Spacer(Modifier.height(24.dp))
+        Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) {
+            VoiceShape(level, scheme.primaryContainer, Modifier.matchParentSize())
+            Text(
+                String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60),
+                style = MaterialTheme.typography.displayLargeEmphasized,
+                color = scheme.onPrimaryContainer,
+            )
         }
-        Spacer(Modifier.height(48.dp))
+        Spacer(Modifier.height(40.dp))
         if (saving) {
             LoadingIndicator(Modifier.size(48.dp))
         } else {
@@ -213,4 +220,47 @@ private fun MemoScreen(
             }
         }
     }
+}
+
+/**
+ * Decorative shape behind the timer. It breathes slowly and turns, and louder sound makes it
+ * grow a little and morph from a soft cookie toward a spiky burst. All motion is read in the
+ * draw phase, so nothing recomposes per frame. With system animations off it stays still.
+ */
+@Composable
+private fun VoiceShape(level: () -> Float, color: Color, modifier: Modifier) {
+    val resolver = LocalContext.current.contentResolver
+    val still = remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val morph = remember { Morph(MaterialShapes.Cookie12Sided, MaterialShapes.Burst) }
+    val breath = remember { Animatable(0f) }
+    val spin = remember { Animatable(0f) }
+    val loud = remember { Animatable(0f) }
+    if (!still) {
+        LaunchedEffect(Unit) {
+            launch { breath.animateTo(1f, infiniteRepeatable(tween(2800), RepeatMode.Reverse)) }
+            launch { spin.animateTo(360f, infiniteRepeatable(tween(30_000, easing = LinearEasing))) }
+            // A soft spring smooths the raw mic level so the shape never jitters.
+            snapshotFlow(level).collectLatest {
+                loud.animateTo(it, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessLow))
+            }
+        }
+    }
+    Spacer(
+        modifier.graphicsLayer {}.drawWithCache {
+            val path = Path()
+            val side = size.minDimension
+            onDrawBehind {
+                val l = loud.value
+                path.rewind()
+                morph.toPath(l * 0.7f, path) // never fully spiky, keeps it mild
+                val grow = 0.86f + 0.04f * breath.value + 0.1f * l
+                withTransform({
+                    rotate(spin.value)
+                    scale(grow, grow)
+                    translate((size.width - side) / 2f, (size.height - side) / 2f)
+                    scale(side, side, Offset.Zero) // shape is in a 0..1 box
+                }) { drawPath(path, color) }
+            }
+        },
+    )
 }
