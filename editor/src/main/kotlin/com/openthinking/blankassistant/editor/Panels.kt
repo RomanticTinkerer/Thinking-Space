@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -291,6 +293,7 @@ internal fun SmartCanvas(base: Bitmap, smart: SmartState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SmartPanel(base: Bitmap, smart: SmartState, onResult: (Bitmap) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -336,7 +339,8 @@ internal fun SmartPanel(base: Bitmap, smart: SmartState, onResult: (Bitmap) -> U
                 color = Color.White.copy(alpha = 0.8f),
                 textAlign = TextAlign.Start,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Wraps instead of squeezing the last button when a big system font makes the row too wide.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = smart.adding, onClick = { smart.adding = true }, label = { Text("Add") })
                 FilterChip(selected = !smart.adding, onClick = { smart.adding = false }, label = { Text("Remove") })
                 TextButton(onClick = { smart.undoTap(base) }, enabled = smart.taps.isNotEmpty() && !smart.busy) { Text("Undo") }

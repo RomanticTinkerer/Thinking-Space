@@ -166,6 +166,7 @@ import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.storage.MemoryRow
 import com.openthinking.blankassistant.storage.Tag
 import androidx.compose.material.icons.rounded.Person
+import com.openthinking.blankassistant.ui.ButtonText
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.text.Titles
 import com.openthinking.blankassistant.text.Todos
@@ -1202,12 +1203,12 @@ private fun Dock(section: Section, openTodos: Int, onSection: (Section) -> Unit)
             ToggleButton(checked = section == Section.Memories, onCheckedChange = { onSection(Section.Memories) }) {
                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Memories")
+                ButtonText("Memories", maxLines = 1)
             }
             ToggleButton(checked = section == Section.Todos, onCheckedChange = { onSection(Section.Todos) }) {
                 Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (openTodos > 0) "To-dos \u00b7 $openTodos" else "To-dos")
+                ButtonText(if (openTodos > 0) "To-dos \u00b7 $openTodos" else "To-dos", maxLines = 1)
             }
         }
     }
@@ -1269,12 +1270,12 @@ private fun TodoList(
                         checked = !byDeadline,
                         onCheckedChange = { onByDeadline(false) },
                         shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-                    ) { Text(stringResource(R.string.todo_order_newest)) }
+                    ) { ButtonText(stringResource(R.string.todo_order_newest)) }
                     ToggleButton(
                         checked = byDeadline,
                         onCheckedChange = { onByDeadline(true) },
                         shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                    ) { Text(stringResource(R.string.todo_order_deadline)) }
+                    ) { ButtonText(stringResource(R.string.todo_order_deadline)) }
                 }
             }
         }
@@ -1379,7 +1380,7 @@ private fun TodoList(
                                     color = MaterialTheme.colorScheme.secondaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 ) {
-                                    Text(person.name, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    Text(person.name, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

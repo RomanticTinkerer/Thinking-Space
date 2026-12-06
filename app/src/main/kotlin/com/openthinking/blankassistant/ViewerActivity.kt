@@ -173,6 +173,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.SuggestionChip
+import com.openthinking.blankassistant.ui.ButtonText
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.widget.TodayWidget
 import kotlinx.coroutines.delay
@@ -1151,7 +1152,7 @@ private fun TagDialog(suggestions: List<Pair<String, Int>>, onAdd: (String, Int)
                         shown.forEach { (name, kind) ->
                             SuggestionChip(
                                 onClick = { onAdd(name, kind) },
-                                label = { Text(name, maxLines = 1) },
+                                label = { ButtonText(name, maxLines = 1) },
                                 icon = if (kind == Tag.PERSON) ({ Icon(Icons.Rounded.Person, contentDescription = null) }) else null,
                             )
                         }

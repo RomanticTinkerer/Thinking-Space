@@ -2,7 +2,11 @@
 <resources>
     <style name="WidgetTodayButton">
         <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">36dp</item>
+        <!-- A minimum, not a fixed height, so big system fonts don't cut the label's top and bottom off. -->
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">36dp</item>
+        <item name="android:paddingVertical">6dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
         <item name="android:layout_weight">1</item>
         <item name="android:background">@drawable/widget_button_bg</item>
         <item name="android:gravity">center</item>

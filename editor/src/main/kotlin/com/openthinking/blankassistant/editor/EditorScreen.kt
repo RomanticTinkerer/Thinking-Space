@@ -72,6 +72,7 @@ import com.smarttoolfactory.cropper.model.RectCropShape
 import com.smarttoolfactory.cropper.settings.CropDefaults
 import com.smarttoolfactory.cropper.settings.CropOutlineProperty
 import androidx.compose.ui.geometry.Offset
+import com.openthinking.blankassistant.ui.ButtonText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -345,7 +346,7 @@ fun EditorScreen(
                         enabled = !locked && base != null,
                         onClick = { goTo(t) },
                         icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(t.label) },
+                        label = { ButtonText(t.label, maxLines = 1) },
                     )
                 }
             }

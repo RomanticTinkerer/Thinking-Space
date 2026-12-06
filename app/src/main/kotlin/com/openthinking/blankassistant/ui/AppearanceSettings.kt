@@ -75,7 +75,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openthinking.blankassistant.LocalShowDescriptions
@@ -435,7 +434,7 @@ private fun ColorButton(name: String, color: Color, modifier: Modifier, onClick:
             .padding(6.dp),
     ) {
         Box(Modifier.size(44.dp).border(1.dp, c.outline, CircleShape).padding(3.dp).background(color, CircleShape))
-        Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ButtonText(name, maxLines = 1, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -522,7 +521,8 @@ private fun GradientSlider(label: String, value: Float, track: Brush, onChange: 
     }
 }
 
-// The three helpers below match Section, SettingRow and ChoiceRow in MainActivity's Settings, which are private there.
+// Group and SwitchRow below match Section and SettingRow in MainActivity's Settings, which are private there.
+// ChoiceRow is shared with it.
 
 /** A titled group of rows. Outer corners are big, the corners between rows are small, so they read as one list. */
 @Composable
@@ -579,10 +579,10 @@ private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checke
 }
 
 @Composable
-private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onChange: (T) -> Unit) =
+internal fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onChange: (T) -> Unit) =
     Titled(title) { Connected(options, selected, onChange) }
 
-/** Connected toggle buttons, one per option. */
+/** Connected toggle buttons, one per option, equal widths. Long labels wrap or shrink (see [ButtonText]). */
 @Composable
 private fun <T> Connected(options: List<Pair<T, String>>, selected: T, onChange: (T) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
@@ -596,7 +596,7 @@ private fun <T> Connected(options: List<Pair<T, String>>, selected: T, onChange:
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
-            ) { Text(label, textAlign = TextAlign.Center, maxLines = 1) }
+            ) { ButtonText(label) }
         }
     }
 }

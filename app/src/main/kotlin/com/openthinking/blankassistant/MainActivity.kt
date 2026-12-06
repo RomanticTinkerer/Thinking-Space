@@ -89,7 +89,6 @@ import androidx.compose.material.icons.rounded.SwipeLeft
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -106,7 +105,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDialog
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.toShape
@@ -125,7 +123,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.openthinking.blankassistant.asr.Transcriber
@@ -135,6 +132,7 @@ import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.storage.Backup
 import com.openthinking.blankassistant.storage.MemoryMeta
 import com.openthinking.blankassistant.ui.AppearanceSettings
+import com.openthinking.blankassistant.ui.ChoiceRow
 import com.openthinking.blankassistant.ui.LocalDesign
 import com.openthinking.blankassistant.ui.OtsTheme
 import com.openthinking.blankassistant.ui.appPrefs
@@ -980,32 +978,6 @@ private fun PasswordDialog(
             }
         },
     )
-}
-
-@Composable
-private fun <T> ChoiceRow(
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onChange: (T) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-            options.forEachIndexed { i, (value, label) ->
-                ToggleButton(
-                    checked = selected == value,
-                    onCheckedChange = { onChange(value) },
-                    modifier = Modifier.weight(1f),
-                    shapes = when (i) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    },
-                ) { Text(label, textAlign = TextAlign.Center) }
-            }
-        }
-    }
 }
 
 /** A titled group of rows. Outer corners are big, the corners between rows are small, so they read as one list. */

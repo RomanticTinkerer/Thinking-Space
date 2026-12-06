@@ -9,10 +9,14 @@ import android.os.Looper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,12 +28,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.dot.gallery.R
 import com.materialkolor.dynamicColorScheme
@@ -222,3 +232,41 @@ private fun ColorScheme.animated(): ColorScheme = copy(
 
 @Composable
 private fun Color.animated(): Color = animateColorAsState(this, tween(350), label = "colorScheme").value
+
+/**
+ * The label of a button, chip or segment that has to share its width. It wraps at spaces up to [maxLines] lines,
+ * and when a word still doesn't fit (a big system font in a narrow segment) it steps the size down instead of
+ * splitting the word or cutting it off. Only when even the smallest size doesn't fit does the end get an ellipsis.
+ * At normal font sizes it is plain Text.
+ */
+@Composable
+fun ButtonText(
+    text: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2,
+    textAlign: TextAlign = TextAlign.Center,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    Text(
+        text, modifier, textAlign = textAlign, maxLines = maxLines, overflow = TextOverflow.Ellipsis, style = style,
+        autoSize = if (style.fontSize.isSp) WholeWords(style.fontSize) else null,
+    )
+}
+
+/** The biggest size, from [max] down to 60% of it, at which nothing overflows and no word is split across lines. */
+private data class WholeWords(val max: TextUnit) : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        var size = max.value
+        while (size > max.value * 0.6f) {
+            val layout = performLayout(constraints, text, size.sp)
+            val split = (0 until layout.lineCount - 1).any { splitsWord(text, layout.getLineEnd(it)) }
+            if (!layout.hasVisualOverflow && !split) break
+            size -= 1f
+        }
+        return size.sp
+    }
+}
+
+/** True when a line ending at [end] breaks inside a word rather than at a space or a hyphen. */
+fun splitsWord(text: CharSequence, end: Int): Boolean =
+    end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()

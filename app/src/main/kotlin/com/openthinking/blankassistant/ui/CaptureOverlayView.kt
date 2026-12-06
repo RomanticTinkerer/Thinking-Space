@@ -207,7 +207,7 @@ class CaptureOverlayView(
         refreshChips()
     }
 
-    private fun chipParams() = LinearLayout.LayoutParams(WRAP_CONTENT, dp(CHIP_DP).toInt()).apply {
+    private fun chipParams() = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
         marginStart = dp(3f).toInt()
         marginEnd = dp(3f).toInt()
     }
@@ -270,7 +270,7 @@ class CaptureOverlayView(
         addView(recordingRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
-    private fun tile(weight: Float = 1f) = LinearLayout.LayoutParams(0, dp(TILE_DP).toInt(), weight).apply {
+    private fun tile(weight: Float = 1f) = LinearLayout.LayoutParams(0, MATCH_PARENT, weight).apply {
         marginStart = dp(4f).toInt()
         marginEnd = dp(4f).toInt()
     }
@@ -318,14 +318,13 @@ class CaptureOverlayView(
     private val eventTitle = TextView(context).apply {
         flex(DesignLanguages.default.type.labelLarge, 15f)
         setTextColor(c.primary.content)
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
+        oneLine()
     }
     private val eventWhen = TextView(context).apply {
         flex(DesignLanguages.default.type.bodyLarge, 12.5f)
         setTextColor(c.primary.content)
         alpha = 0.8f
-        maxLines = 1
+        oneLine()
     }
 
     /** A round icon button. [fill] is the circle, [tint] the icon. */
@@ -882,9 +881,18 @@ class CaptureOverlayView(
         if (lineHeight > 0f) setLineHeight(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, lineHeight, resources.displayMetrics).toInt())
     }
 
+    /** One line that ends in an ellipsis when it runs out of room, instead of being cut off mid-letter. */
+    private fun TextView.oneLine() {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
     // --- Geometry ----------------------------------------------------------------------------
 
-    private fun controlsReservePx(): Float = dp(CONTROLS_RESERVE_DP) + bottomInset
+    // The controls' text (status chip, option chips, tile labels) grows with the system font, so the space kept
+    // for them grows too. Otherwise the taller chips and tiles would sit over the bottom of the screenshot.
+    private fun controlsReservePx(): Float =
+        dp(CONTROLS_RESERVE_DP + CONTROLS_TEXT_DP * (resources.configuration.fontScale - 1f).coerceAtLeast(0f)) + bottomInset
 
     /** With crop handles the delete button sits above the frame, so the frame starts below it. */
     private fun topMarginPx(): Float =
@@ -1079,6 +1087,10 @@ class CaptureOverlayView(
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
+            // A minimum, not a fixed height: with a big system font the tile grows instead of cutting the label.
+            minimumHeight = dp(TILE_DP).toInt()
+            val pad = dp(6f).toInt()
+            setPadding(pad, pad, pad, pad)
             fun shape(color: Int) = GradientDrawable().apply {
                 cornerRadius = outerCorner
                 setColor(color)
@@ -1092,8 +1104,8 @@ class CaptureOverlayView(
             labelView.flex(DesignLanguages.default.type.labelMedium, 12f)
             labelView.setTextColor(tone.content)
             labelView.gravity = Gravity.CENTER
-            labelView.maxLines = 1
-            addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3f).toInt() })
+            labelView.oneLine()
+            addView(labelView, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(3f).toInt() })
 
             set(icon, label)
         }
@@ -1120,10 +1132,12 @@ class CaptureOverlayView(
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            setPadding(dp(11f).toInt(), 0, dp(13f).toInt(), 0)
+            // A minimum, not a fixed height: with a big system font the pill grows instead of cutting the label.
+            minimumHeight = dp(CHIP_DP).toInt()
+            setPadding(dp(11f).toInt(), dp(6f).toInt(), dp(13f).toInt(), dp(6f).toInt())
             addView(iconView, LayoutParams(dp(16f).toInt(), dp(16f).toInt()))
             labelView.flex(DesignLanguages.default.type.labelLarge, 12.5f)
-            labelView.maxLines = 1
+            labelView.oneLine()
             addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6f).toInt() })
         }
 
@@ -1169,6 +1183,7 @@ class CaptureOverlayView(
         const val TOP_MARGIN_DP = 56f
         const val BOTTOM_DP = 16f
         const val CONTROLS_RESERVE_DP = 172f // tiles, status chip, option chips and margins
+        const val CONTROLS_TEXT_DP = 48f // the three lines of text in the controls at the normal font size
         const val CHIP_DP = 34f
         const val EVENT_TOP_DP = 12f
         const val EVENT_SHOWN_MS = 7_000L
