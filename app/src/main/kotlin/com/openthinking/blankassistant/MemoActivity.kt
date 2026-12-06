@@ -229,8 +229,12 @@ private fun MemoScreen(
  */
 @Composable
 private fun VoiceShape(level: () -> Float, color: Color, modifier: Modifier) {
-    val resolver = LocalContext.current.contentResolver
-    val still = remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val context = LocalContext.current
+    // Still when "Moving shape on voice notes" is off in Settings, or system animations are off.
+    val still = remember {
+        !AppSettings.voiceShape(context) ||
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
     val morph = remember { Morph(MaterialShapes.Cookie12Sided, MaterialShapes.Burst) }
     val breath = remember { Animatable(0f) }
     val spin = remember { Animatable(0f) }
