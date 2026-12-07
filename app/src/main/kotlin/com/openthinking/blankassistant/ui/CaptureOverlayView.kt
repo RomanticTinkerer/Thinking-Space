@@ -45,6 +45,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import com.dot.gallery.R as EditorR
 import com.openthinking.blankassistant.R
+import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.storage.AppSettings
 import com.openthinking.blankassistant.text.TextAction
 import java.util.Locale
@@ -83,9 +84,12 @@ class CaptureOverlayView(
         fun onEventRemind(on: Boolean)
         fun onTextAction(action: TextAction)
         fun onMoveReminder()
+        /** The note field's mic: speak words into the text note (the keyboard's own mic can't work over this window). */
+        fun onDictate()
     }
 
-    enum class NoteState { NONE, RECORDING, RECORDED }
+    /** DICTATING records like RECORDING, but for the text note, which stays open. */
+    enum class NoteState { NONE, RECORDING, RECORDED, DICTATING }
 
     /** Whether the text in the screenshot has been read yet (it takes a moment after the capture). */
     enum class TextState { READING, READY, NONE, OFF }
@@ -183,17 +187,40 @@ class CaptureOverlayView(
             setColor(c.surfaceHigh)
         }
         setPadding(dp(16f).toInt(), dp(10f).toInt(), dp(16f).toInt(), dp(10f).toInt())
-        visibility = GONE
         setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_DONE) { closeNote(); true } else false
         }
+    }
+
+    /** Speaks into the note. Shown only while speech to text is switched on. */
+    private val dictateButton = ImageView(context).apply {
+        setImageResource(R.drawable.ic_mic)
+        imageTintList = ColorStateList.valueOf(c.onSurface)
+        contentDescription = context.getString(R.string.action_dictate)
+        val pad = dp(12f).toInt()
+        setPadding(pad, pad, pad, pad)
+        background = RippleDrawable(
+            ColorStateList.valueOf(c.ripple),
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.surfaceHigh) },
+            null,
+        )
+        setOnClickListener { listener.onDictate() }
+    }
+
+    private val noteRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = GONE
+        addView(noteField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val size = dp(48f).toInt()
+        addView(dictateButton, LinearLayout.LayoutParams(size, size).apply { marginStart = dp(8f).toInt() })
     }
 
     private fun toggleNote() = if (noteOpen) closeNote() else openNote()
 
     private fun openNote() {
         noteOpen = true
-        noteField.visibility = VISIBLE
+        noteRow.visibility = VISIBLE
         noteField.requestFocus()
         noteField.setSelection(noteField.length())
         context.getSystemService(InputMethodManager::class.java).showSoftInput(noteField, InputMethodManager.SHOW_IMPLICIT)
@@ -203,7 +230,7 @@ class CaptureOverlayView(
         noteOpen = false
         context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(noteField.windowToken, 0)
         noteField.clearFocus()
-        noteField.visibility = GONE
+        noteRow.visibility = GONE
         refreshChips()
     }
 
@@ -305,7 +332,7 @@ class CaptureOverlayView(
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() },
         )
         val width = minOf(screenW - dp(32f).toInt(), dp(420f).toInt())
-        addView(noteField, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
+        addView(noteRow, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
         addView(optionsRow, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
         addView(pill, LinearLayout.LayoutParams(width, WRAP_CONTENT))
     }
@@ -467,6 +494,7 @@ class CaptureOverlayView(
         cropView.visibility = GONE
         pinChip.visibility = if (AppSettings.capturePin(context)) VISIBLE else GONE
         noteChip.visibility = if (AppSettings.captureNote(context)) VISIBLE else GONE
+        dictateButton.visibility = if (Transcriber.enabled(context)) VISIBLE else GONE
         shareChip.visibility = if (AppSettings.captureShare(context)) VISIBLE else GONE
         showCopy = AppSettings.captureCopy(context)
         showRemind = AppSettings.captureRemind(context)
@@ -708,10 +736,15 @@ class CaptureOverlayView(
     }
 
     fun setNoteState(state: NoteState, durationMs: Long = 0L) {
-        val recording = state == NoteState.RECORDING
+        val dictating = state == NoteState.DICTATING
+        val recording = state == NoteState.RECORDING || dictating
         recordingRow.visibility = if (recording) VISIBLE else GONE
         optionsRow.visibility = if (recording) GONE else VISIBLE
-        if (recording && noteOpen) closeNote()
+        if (state == NoteState.RECORDING && noteOpen) closeNote()
+        // Dictating keeps the note open but puts the keyboard away; the mic turns into its stop button.
+        if (dictating) context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(noteField.windowToken, 0)
+        dictateButton.setImageResource(if (dictating) R.drawable.ic_stop else R.drawable.ic_mic)
+        dictateButton.contentDescription = context.getString(if (dictating) R.string.action_stop else R.string.action_dictate)
         editButton.visibility = if (recording || !showEdit) GONE else VISIBLE
         recordButton.visibility = if (recording || !showRecord) GONE else VISIBLE
         saveButton.visibility = if (recording) GONE else VISIBLE
@@ -720,7 +753,7 @@ class CaptureOverlayView(
                 recordButton.set(R.drawable.ic_mic, R.string.action_record)
                 statusText.visibility = GONE
             }
-            NoteState.RECORDING -> {
+            NoteState.RECORDING, NoteState.DICTATING -> {
                 visualizer.clear()
                 statusText.text = context.getString(R.string.status_recording, formatDuration(durationMs))
                 statusText.visibility = VISIBLE
@@ -769,6 +802,30 @@ class CaptureOverlayView(
     fun setTextNote(text: String) {
         noteField.setText(text)
         refreshChips()
+    }
+
+    /** Dictated words go in at the cursor, with spaces so they don't run into the words around them. */
+    fun addToNote(words: String) {
+        val text = noteField.text
+        val at = noteField.selectionStart.coerceIn(0, text.length)
+        val before = if (at > 0 && !text[at - 1].isWhitespace()) " " else ""
+        val after = if (at < text.length && !text[at].isWhitespace()) " " else ""
+        text.insert(at, before + words + after)
+        refreshChips()
+        noteField.requestFocus()
+        context.getSystemService(InputMethodManager::class.java).showSoftInput(noteField, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    /** The speech model couldn't be loaded: no mic for the rest of this capture. */
+    fun dropDictation() {
+        dictateButton.visibility = GONE
+    }
+
+    /** Dictated words are being written out: says so, with the controls held until they are in the note. */
+    fun showWriting() {
+        setBusy(true)
+        statusText.setText(R.string.status_writing)
+        statusText.visibility = VISIBLE
     }
 
     /** One chip per thing to act on in the text (open a link, call, pay, copy a code...). */
@@ -860,6 +917,7 @@ class CaptureOverlayView(
         saveButton.isEnabled = !busy
         for (chip in listOf(pinChip, remindChip, noteChip, shareChip) + actionChips) chip.isEnabled = !busy
         noteField.isEnabled = !busy
+        dictateButton.isEnabled = !busy
         for (button in listOf(eventCalendar, eventRemind, eventClose)) button.isEnabled = !busy
         copyChip.isEnabled = textReady && !busy
         stopButton.isEnabled = !busy
