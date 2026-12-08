@@ -94,6 +94,11 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Opened by the side key on the lock screen: show over the lock. It only records and saves.
+        if (intent.getBooleanExtra(EXTRA_FROM_LOCK, false)) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         enableEdgeToEdge()
         setContent {
             OtsTheme(forceDark = true) {
@@ -177,6 +182,7 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
     companion object {
         const val EXTRA_NOTE_FOR = "note_for"
         const val EXTRA_AUTOSTART = "autostart"
+        const val EXTRA_FROM_LOCK = "from_lock"
         private const val MAX_AMPLITUDE = 32767f
     }
 }

@@ -20,6 +20,8 @@ import com.openthinking.blankassistant.editor.EditorActivity
  * [AssistSessionService]. The jobs here:
  * 1. When the editor is done, show the capture screen on the edited screenshot.
  * 2. Handle in-app "Try a capture" broadcast by showing the assist session with screenshot.
+ * 3. On the lock screen the system calls [onLaunchVoiceAssistFromKeyguard] instead of showing
+ *    a session (no screenshot there anyway), so start a voice note that shows over the lock.
  */
 class AssistInteractionService : VoiceInteractionService() {
 
@@ -44,6 +46,14 @@ class AssistInteractionService : VoiceInteractionService() {
         super.onReady()
         ContextCompat.registerReceiver(this, editorDone, IntentFilter(EditorActivity.ACTION_DONE), ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(this, tryCapture, IntentFilter(ACTION_TRY_CAPTURE), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onLaunchVoiceAssistFromKeyguard() {
+        startActivity(
+            Intent(this, MemoActivity::class.java)
+                .putExtra(MemoActivity.EXTRA_FROM_LOCK, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     override fun onShutdown() {

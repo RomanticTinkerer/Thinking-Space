@@ -1,6 +1,7 @@
 package com.openthinking.blankassistant
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -144,11 +145,14 @@ class AssistSession(sessionContext: Context) :
             reopen(editedUri)
             return
         }
-        if (AppSettings.powerVoice(context)) {
+        // Locked: the session window is hidden under the lock and there is no screenshot, so record a voice note instead.
+        val locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (locked || AppSettings.powerVoice(context)) {
             voiceMode = true
             startActivityFromSession(
                 Intent(context, MemoActivity::class.java)
-                    .putExtra(MemoActivity.EXTRA_AUTOSTART, true),
+                    .putExtra(MemoActivity.EXTRA_AUTOSTART, true)
+                    .putExtra(MemoActivity.EXTRA_FROM_LOCK, locked),
             )
             finish()
             return
