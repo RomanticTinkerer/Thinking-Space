@@ -22,7 +22,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
-import com.openthinking.blankassistant.asr.Transcriber
 import com.openthinking.blankassistant.audio.RecordingService
 import com.openthinking.blankassistant.audio.VoiceNoteRecorder
 import com.openthinking.blankassistant.editor.EditorActivity
@@ -95,8 +94,6 @@ class AssistSession(sessionContext: Context) :
     private var recorder: VoiceNoteRecorder? = null
     private var noteFile: File? = null
     private var noteDurationMs = 0L
-    private var dictating = false // this take is words for the text note, not the voice note
-    private var dictation: Job? = null
 
     /** What to do as soon as an in-flight recording has been finalised (the user tapped Save/Edit mid-recording). */
     private var pending: Pending? = null
@@ -313,12 +310,6 @@ class AssistSession(sessionContext: Context) :
         startRecording()
     }
 
-    /** The note field's mic: the same recorder, but the words end up in the text note. */
-    override fun onDictate() {
-        if (recorder == null) dictating = true
-        onRecordToggle()
-    }
-
     /** Reset: throw this take away and start a fresh one. */
     override fun onRecordReset() {
         recorder?.discard()
@@ -403,7 +394,6 @@ class AssistSession(sessionContext: Context) :
     override fun onFinished(file: File, durationMs: Long) {
         recorder = null
         RecordingService.stop(context)
-        if (dictating) return dictate(file)
         noteFile = file
         noteDurationMs = durationMs
         overlay.setNoteState(NoteState.RECORDED, durationMs)
@@ -413,8 +403,7 @@ class AssistSession(sessionContext: Context) :
     override fun onFailed() {
         recorder = null
         RecordingService.stop(context)
-        dictating = false
-        showVoiceNote()
+        overlay.setNoteState(NoteState.NONE)
         toast(R.string.msg_record_failed)
         // If the user had already asked to save, still save the screenshot without a note.
         runPending()
@@ -433,56 +422,17 @@ class AssistSession(sessionContext: Context) :
             finish()
             return
         }
-        // Re-recording replaces the previous note. Dictating leaves it alone.
-        if (!dictating) {
-            noteFile?.delete()
-            noteFile = null
-        }
+        // Re-recording replaces the previous note.
+        noteFile?.delete()
+        noteFile = null
 
         val newRecorder = VoiceNoteRecorder(context, this)
         recorder = newRecorder
-        overlay.setNoteState(if (dictating) NoteState.DICTATING else NoteState.RECORDING, 0L)
+        overlay.setNoteState(NoteState.RECORDING, 0L)
         // Mic access needs the microphone foreground service up first; it calls back when ready.
         // Success or failure of the recording itself is reported through the callbacks.
         RecordingService.start(context) {
             if (recorder === newRecorder) newRecorder.start() else RecordingService.stop(context)
-        }
-    }
-
-    /** The voice note the screenshot has now, if any (a dictation never changes it). */
-    private fun showVoiceNote() =
-        overlay.setNoteState(if (noteFile != null) NoteState.RECORDED else NoteState.NONE, noteDurationMs)
-
-    /** Writes the dictated take out on the phone, puts the words in the text note and deletes the audio. */
-    private fun dictate(file: File) {
-        dictating = false
-        showVoiceNote()
-        overlay.showWriting()
-        dictation = uiScope.launch {
-            // Releasing the model and deleting the file sit in finally blocks, so closing mid-run can't skip them.
-            // problem is the message to show when no words came back.
-            val (problem, words) = withContext<Pair<Int, String?>>(Dispatchers.IO) {
-                try {
-                    if (!Transcriber.busy.tryAcquire()) return@withContext R.string.msg_transcribe_busy to null
-                    try {
-                        val t = Transcriber.open(context) ?: return@withContext R.string.msg_dictation_unavailable to null
-                        val text = t.use { it.transcribe(context, Uri.fromFile(file)) }?.trim()
-                        if (text.isNullOrEmpty()) R.string.msg_dictation_failed to null else 0 to text
-                    } finally {
-                        Transcriber.busy.release()
-                    }
-                } catch (e: Throwable) {
-                    Timber.e(e, "Dictation failed")
-                    R.string.msg_dictation_failed to null
-                } finally {
-                    file.delete()
-                }
-            }
-            overlay.setBusy(busy) // still held if Save (or the like) was tapped while recording
-            showVoiceNote()
-            if (problem == R.string.msg_dictation_unavailable) overlay.dropDictation()
-            if (words != null) overlay.addToNote(words) else toast(problem)
-            runPending()
         }
     }
 
@@ -666,9 +616,6 @@ class AssistSession(sessionContext: Context) :
         ocrJob = null
         recorder?.discard()
         recorder = null
-        dictation?.cancel()
-        dictation = null
-        dictating = false
         RecordingService.stop(context)
         noteFile?.delete()
         noteFile = null
