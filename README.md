@@ -61,7 +61,3 @@ The internal package is still `com.openthinking.blankassistant`. It was kept on 
 ## Credits
 
 Recording engine from [Dimowner/AudioRecorder](https://github.com/Dimowner/AudioRecorder) and the editor and cropper from [ReFra](https://github.com/IacobIonut01/ReFra), both Apache-2.0. See `THIRD_PARTY_NOTICES.md`.
-
-## How it's made
-
-I write long, detailed prompts describing what to build, Claude writes most of the code from them, and I review, test and ship it.
