@@ -35,6 +35,7 @@ import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,18 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.coerceAtLeast
+import android.text.format.DateFormat
+import java.util.Calendar
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,7 +113,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import com.openthinking.blankassistant.events.AddEventActivity
@@ -233,6 +245,10 @@ class ViewerActivity : ComponentActivity() {
     private var blurBusy by mutableStateOf(false)
     private var blurRun = 0 // bumped on cancel, so a late result is dropped
     private var blurring by mutableStateOf<Blurring?>(null)
+    // The reminder is saved either way, but with notifications off it never shows, so say so.
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) Toast.makeText(this, R.string.msg_need_notifications, Toast.LENGTH_LONG).show()
+    }
 
     /** The full-size image, every text line found in it (null when the text could not be read), and the lines picked. */
     private class Blurring(val source: Bitmap, val lines: List<Redact.Box>?, val picked: Set<Redact.Box>)
@@ -626,7 +642,7 @@ class ViewerActivity : ComponentActivity() {
         if (at > 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         io.execute {
             if (at == 0L) {
@@ -777,6 +793,14 @@ private fun ViewerScreen(
         }
     }
     fun onTick(item: String, done: Boolean) = if (done && deleteDone) deleteTodo(item) else onTodo(item, done)
+    fun removeTag(tag: Tag) {
+        onRemoveTag(tag.name)
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(context.getString(R.string.tag_removed, tag.name), actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) onAddTag(tag.name, tag.kind)
+        }
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -784,7 +808,7 @@ private fun ViewerScreen(
             TopAppBar(
                 title = {},
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    FilledTonalIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -800,24 +824,31 @@ private fun ViewerScreen(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .imePadding()
-                    .padding(
-                        PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = padding.calculateTopPadding() + 8.dp,
-                            bottom = padding.calculateBottomPadding() + 20.dp,
-                        ),
+        var viewport by remember { mutableIntStateOf(0) }
+        var below by remember { mutableIntStateOf(0) }
+        // The image takes the height the rest leaves free, but keeps at least 240dp; past that the page scrolls.
+        val imageHeight = with(LocalDensity.current) { (viewport - below).toDp() - 16.dp }.coerceAtLeast(240.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .padding(
+                    PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = padding.calculateBottomPadding() + 20.dp,
                     ),
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                Modifier.weight(1f).onSizeChanged { viewport = it.height }.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Surface(
                     modifier = Modifier
-                        .weight(1f)
+                        .height(imageHeight)
                         .fillMaxWidth()
                         .clickable(enabled = image != null) { zoom = true },
                     shape = MaterialTheme.shapes.extraLargeIncreased,
@@ -840,237 +871,235 @@ private fun ViewerScreen(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = onCaption,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Add a note") },
-                    maxLines = 3,
-                    shape = MaterialTheme.shapes.extraLarge,
-                )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // An alarm only makes sense when a time was found in the screenshot (or one is already set).
-                    if (showRemind && (remindAt > 0L || events.any { !it.allDay })) ReminderChip(remindAt, repeat, onRemind)
-                    if (onOpenPdf != null) {
-                        AssistChip(
-                            onClick = onOpenPdf,
-                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
-                            label = { Text(stringResource(R.string.chip_open_pdf)) },
-                        )
-                    }
-                    if (showDone) {
-                        FilterChip(
-                            selected = done,
-                            onClick = onDone,
-                            leadingIcon = if (done) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
-                            label = { Text(stringResource(if (done) R.string.chip_done else R.string.chip_mark_done)) },
-                        )
-                    }
-                    if (events.isNotEmpty() && !promptShown) {
-                        AssistChip(
-                            onClick = { promptShown = true },
-                            leadingIcon = { Icon(Icons.Rounded.Event, contentDescription = null) },
-                            label = { Text("Event found") },
-                        )
-                    }
-                    move?.takeIf { !moved }?.let { m ->
-                        AssistChip(
-                            onClick = {
-                                moved = true
-                                scope.launch {
-                                    val at = m.newAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                                    val ok = withContext(Dispatchers.IO) { MoveCandidates.move(context, m, at) }
-                                    if (ok) Toast.makeText(context, context.getString(R.string.msg_moved, m.whenText()), Toast.LENGTH_SHORT).show()
-                                    else Toast.makeText(context, R.string.msg_move_failed, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
-                            label = { Text(stringResource(R.string.chip_move, m.title(), m.whenText()), maxLines = 1) },
-                        )
-                    }
-                    actions.forEach { action ->
-                        AssistChip(
-                            onClick = {
-                                val intent = action.intent()
-                                if (intent == null) {
-                                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", action.value))
-                                    Toast.makeText(context, R.string.msg_code_copied, Toast.LENGTH_SHORT).show()
-                                } else {
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (e: ActivityNotFoundException) {
-                                        Toast.makeText(context, R.string.msg_no_app, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            leadingIcon = { Icon(painterResource(action.kind.icon), contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text(action.label, maxLines = 1) },
-                        )
-                    }
-                }
-                if (base.isNotEmpty() && showTags) {
+                Column(Modifier.fillMaxWidth().onSizeChanged { below = it.height }, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    EventPrompt(
+                        events,
+                        visible = promptShown,
+                        onHide = { promptShown = false },
+                        onAdd = { promptShown = false; context.startActivity(AddEventActivity.intent(context, events, base.ifEmpty { null })) },
+                        onRemind = { e, o ->
+                            promptShown = false
+                            if (caption.isBlank()) onCaption(e.title) // so the alarm says what it is for
+                            onRemind(o.at, null)
+                        },
+                    )
+                    OutlinedTextField(
+                        value = caption,
+                        onValueChange = onCaption,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Add a note") },
+                        maxLines = 3,
+                        shape = MaterialTheme.shapes.extraLarge,
+                    )
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        tags.forEach { tag ->
-                            val remove = stringResource(R.string.tags_remove, tag.name)
-                            InputChip(
-                                selected = false,
-                                onClick = { onRemoveTag(tag.name) },
-                                label = { Text(tag.name, maxLines = 1) },
-                                avatar = if (tag.kind == Tag.PERSON) {
-                                    { Icon(Icons.Rounded.Person, contentDescription = null, Modifier.size(InputChipDefaults.AvatarSize)) }
-                                } else {
-                                    null
-                                },
-                                trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = remove, Modifier.size(InputChipDefaults.IconSize)) },
+                        if (showRemind) ReminderChip(remindAt, repeat, onRemind)
+                        if (onOpenPdf != null) {
+                            AssistChip(
+                                onClick = onOpenPdf,
+                                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                                label = { Text(stringResource(R.string.chip_open_pdf)) },
                             )
                         }
-                        AssistChip(
-                            onClick = { addingTag = true },
-                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                            label = { Text(stringResource(R.string.tags_add)) },
-                        )
-                    }
-                }
-                // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
-                // Off the main thread: caption changes on every keystroke, and this scans the whole screenshot text.
-                val split by produceState(Split(emptyList(), emptyList()), caption, ocrText, transcript) {
-                    if (!showTodos) return@produceState
-                    value = withContext(Dispatchers.Default) {
-                        Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
-                    }
-                }
-                val (checklistItems, suggestedItems) = remember(split, keptTodos, dismissedTodos) { Todos.shown(split, keptTodos, dismissedTodos) }
-                if (showTodos && (checklistItems.isNotEmpty() || suggestedItems.isNotEmpty())) {
-                    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
-                            checklistItems.forEach { item ->
-                                val done = item in doneTodos
-                                Row(Modifier.fillMaxWidth().clickable { onTick(item, !done) }, verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = done, onCheckedChange = { onTick(item, it) })
-                                    Text(
-                                        item,
-                                        modifier = Modifier.weight(1f),
-                                        textDecoration = if (done) TextDecoration.LineThrough else null,
-                                        color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    IconButton(onClick = { deleteTodo(item) }) {
-                                        Icon(
-                                            Icons.Rounded.Delete,
-                                            contentDescription = stringResource(R.string.todo_action_delete),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                        if (showDone) {
+                            FilterChip(
+                                selected = done,
+                                onClick = onDone,
+                                leadingIcon = if (done) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null,
+                                label = { Text(stringResource(if (done) R.string.chip_done else R.string.chip_mark_done)) },
+                            )
+                        }
+                        if (events.isNotEmpty() && !promptShown) {
+                            AssistChip(
+                                onClick = { promptShown = true },
+                                leadingIcon = { Icon(Icons.Rounded.Event, contentDescription = null) },
+                                label = { Text("Event found") },
+                            )
+                        }
+                        move?.takeIf { !moved }?.let { m ->
+                            AssistChip(
+                                onClick = {
+                                    moved = true
+                                    scope.launch {
+                                        val at = m.newAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                        val ok = withContext(Dispatchers.IO) { MoveCandidates.move(context, m, at) }
+                                        if (ok) Toast.makeText(context, context.getString(R.string.msg_moved, m.whenText()), Toast.LENGTH_SHORT).show()
+                                        else Toast.makeText(context, R.string.msg_move_failed, Toast.LENGTH_SHORT).show()
                                     }
-                                }
-                            }
-                            if (suggestedItems.isNotEmpty()) {
-                                if (checklistItems.isNotEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                }
-                                Text(
-                                    stringResource(R.string.todo_found_in_screenshot),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 2.dp),
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
+                                label = { Text(stringResource(R.string.chip_move, m.title(), m.whenText()), maxLines = 1) },
+                            )
+                        }
+                        actions.forEach { action ->
+                            AssistChip(
+                                onClick = {
+                                    val intent = action.intent()
+                                    if (intent == null) {
+                                        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", action.value))
+                                        Toast.makeText(context, R.string.msg_code_copied, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        try {
+                                            context.startActivity(intent)
+                                        } catch (e: ActivityNotFoundException) {
+                                            Toast.makeText(context, R.string.msg_no_app, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                leadingIcon = { Icon(painterResource(action.kind.icon), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(action.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    if (base.isNotEmpty() && showTags) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            tags.forEach { tag ->
+                                val remove = stringResource(R.string.tags_remove, tag.name)
+                                InputChip(
+                                    selected = false,
+                                    onClick = { removeTag(tag) },
+                                    label = { Text(tag.name, maxLines = 1) },
+                                    avatar = if (tag.kind == Tag.PERSON) {
+                                        { Icon(Icons.Rounded.Person, contentDescription = null, Modifier.size(InputChipDefaults.AvatarSize)) }
+                                    } else {
+                                        null
+                                    },
+                                    trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = remove, Modifier.size(InputChipDefaults.IconSize)) },
                                 )
-                                suggestedItems.forEach { item ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                            }
+                            AssistChip(
+                                onClick = { addingTag = true },
+                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                label = { Text(stringResource(R.string.tags_add)) },
+                            )
+                        }
+                    }
+                    // To-dos found in this memory's text, note and voice note; ticking them here ticks them in the To-dos dock too.
+                    // Off the main thread: caption changes on every keystroke, and this scans the whole screenshot text.
+                    val split by produceState(Split(emptyList(), emptyList()), caption, ocrText, transcript) {
+                        if (!showTodos) return@produceState
+                        value = withContext(Dispatchers.Default) {
+                            Todos.split(listOf(caption, transcript.orEmpty()), if (todosFromImages) ocrText.orEmpty() else "")
+                        }
+                    }
+                    val (checklistItems, suggestedItems) = remember(split, keptTodos, dismissedTodos) { Todos.shown(split, keptTodos, dismissedTodos) }
+                    if (showTodos && (checklistItems.isNotEmpty() || suggestedItems.isNotEmpty())) {
+                        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp, horizontal = 6.dp)) {
+                                checklistItems.forEach { item ->
+                                    val done = item in doneTodos
+                                    Row(Modifier.fillMaxWidth().clickable { onTick(item, !done) }, verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = done, onCheckedChange = { onTick(item, it) })
                                         Text(
                                             item,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f),
+                                            textDecoration = if (done) TextDecoration.LineThrough else null,
+                                            color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                                         )
-                                        TextButton(
-                                            onClick = { onTodoState(item, MemoryMeta.STATE_KEPT) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        ) {
-                                            Text(stringResource(R.string.todo_action_add))
+                                        IconButton(onClick = { deleteTodo(item) }) {
+                                            Icon(
+                                                Icons.Rounded.Delete,
+                                                contentDescription = stringResource(R.string.todo_action_delete),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
-                                        TextButton(
-                                            onClick = { onTodoState(item, MemoryMeta.STATE_DISMISSED) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    }
+                                }
+                                if (suggestedItems.isNotEmpty()) {
+                                    if (checklistItems.isNotEmpty()) {
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                    Text(
+                                        stringResource(R.string.todo_found_in_screenshot),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 2.dp),
+                                    )
+                                    suggestedItems.forEach { item ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(stringResource(R.string.todo_action_dismiss))
+                                            Text(
+                                                item,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            TextButton(
+                                                onClick = { onTodoState(item, MemoryMeta.STATE_KEPT) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            ) {
+                                                Text(stringResource(R.string.todo_action_add))
+                                            }
+                                            TextButton(
+                                                onClick = { onTodoState(item, MemoryMeta.STATE_DISMISSED) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            ) {
+                                                Text(stringResource(R.string.todo_action_dismiss))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    if (showVoice && hasNote) NoteCard(player) { confirmDeleteNote = true } else if (showVoice && onRecordNote != null) FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add a voice note")
+                    }
+                    if (hasNote && showVoice) TranscriptCard(transcript, transcribing) { showTranscript = true; if (transcript == null) onTranscribe() }
                 }
-                if (showVoice && hasNote) NoteCard(player) { confirmDeleteNote = true } else if (showVoice && onRecordNote != null) FilledTonalButton(onClick = onRecordNote, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add a voice note")
-                }
-                if (hasNote && showVoice) TranscriptCard(transcript, transcribing) { showTranscript = true; if (transcript == null) onTranscribe() }
-                // Floating toolbar: the main actions, with Edit as the lifted primary one.
-                // Starting "hidden" with a "visible" target plays the entrance on the first frame and keeps the layout steady.
-                val toolbarIn = remember { MutableTransitionState(false).apply { targetState = true } }
-                AnimatedVisibility(toolbarIn, enter = slideInVertically(tween(450)) { it } + fadeIn(tween(450))) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        HorizontalFloatingToolbar(
-                            expanded = true,
-                            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                            floatingActionButton = {
-                                FloatingToolbarDefaults.VibrantFloatingActionButton(onClick = onEdit) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit")
-                                }
-                            },
-                        ) {
-                            if (showPin) IconButton(onClick = onPin) {
-                                AnimatedContent(pinned, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "pin") { isPinned ->
-                                    Icon(
-                                        if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                        contentDescription = if (isPinned) "Unpin" else "Pin",
-                                    )
-                                }
+            }
+            // Floating toolbar: the main actions, with Edit as the lifted primary one.
+            // Starting "hidden" with a "visible" target plays the entrance on the first frame and keeps the layout steady.
+            val toolbarIn = remember { MutableTransitionState(false).apply { targetState = true } }
+            AnimatedVisibility(toolbarIn, enter = slideInVertically(tween(450)) { it } + fadeIn(tween(450))) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    HorizontalFloatingToolbar(
+                        expanded = true,
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                        floatingActionButton = {
+                            FloatingToolbarDefaults.VibrantFloatingActionButton(onClick = onEdit) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit")
                             }
-                            if (showShare) Box {
-                                var shareMenu by remember { mutableStateOf(false) }
-                                IconButton(onClick = { shareMenu = true }) { Icon(Icons.Rounded.Share, contentDescription = "Share") }
-                                DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.share_plain)) },
-                                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                        onClick = { shareMenu = false; onShare() },
-                                    )
-                                    DropdownMenuItem(
-                                        // With "Text in images" off nothing was read ahead, so it reads the image now.
-                                        text = { Text(stringResource(if (readsText) R.string.share_blurred else R.string.share_blurred_slow)) },
-                                        leadingIcon = { Icon(Icons.Rounded.BlurOn, contentDescription = null) },
-                                        onClick = { shareMenu = false; onShareBlurred() },
-                                    )
-                                }
+                        },
+                    ) {
+                        if (showPin) IconButton(onClick = onPin) {
+                            AnimatedContent(pinned, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "pin") { isPinned ->
+                                Icon(
+                                    if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    contentDescription = if (isPinned) "Unpin" else "Pin",
+                                )
                             }
-                            // Off in Settings and never read: there is nothing to show.
-                            if (showTextButton && (readsText || ocrText != null)) {
-                                IconButton(onClick = { showText = true; onReadText(false) }) {
-                                    Icon(Icons.Rounded.TextFields, contentDescription = "Show text in image")
-                                }
-                            }
-                            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                         }
+                        if (showShare) Box {
+                            var shareMenu by remember { mutableStateOf(false) }
+                            IconButton(onClick = { shareMenu = true }) { Icon(Icons.Rounded.Share, contentDescription = "Share") }
+                            DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.share_plain)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                    onClick = { shareMenu = false; onShare() },
+                                )
+                                DropdownMenuItem(
+                                    // With "Text in images" off nothing was read ahead, so it reads the image now.
+                                    text = { Text(stringResource(if (readsText) R.string.share_blurred else R.string.share_blurred_slow)) },
+                                    leadingIcon = { Icon(Icons.Rounded.BlurOn, contentDescription = null) },
+                                    onClick = { shareMenu = false; onShareBlurred() },
+                                )
+                            }
+                        }
+                        // Off in Settings and never read: there is nothing to show.
+                        if (showTextButton && (readsText || ocrText != null)) {
+                            IconButton(onClick = { showText = true; onReadText(false) }) {
+                                Icon(Icons.Rounded.TextFields, contentDescription = "Show text in image")
+                            }
+                        }
+                        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                     }
                 }
             }
-            EventPrompt(
-                events,
-                visible = promptShown,
-                onHide = { promptShown = false },
-                onAdd = { promptShown = false; context.startActivity(AddEventActivity.intent(context, events, base.ifEmpty { null })) },
-                onRemind = { e, o ->
-                    promptShown = false
-                    if (caption.isBlank()) onCaption(e.title) // so the alarm says what it is for
-                    onRemind(o.at, null)
-                },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = padding.calculateTopPadding() + 4.dp, start = 16.dp, end = 16.dp),
-            )
         }
     }
 
@@ -1184,7 +1213,11 @@ private fun TextSheet(
     retryLabel: String = "Read again",
 ) {
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, // the default (Low) is near the viewer's own dark surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1204,6 +1237,7 @@ private fun TextSheet(
                         text,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .heightIn(max = 360.dp)
                             .verticalScroll(rememberScrollState()),
                     )
@@ -1226,8 +1260,8 @@ private fun TextSheet(
 }
 
 /**
- * Floats over the page like a notification (it never moves the content): slides in from the top once the text holds
- * an event, stays 7 seconds, slides out. Add it to the calendars, or set an alarm for it.
+ * Opens under the image once the text holds an event, stays 7 seconds (longer if the phone's accessibility
+ * timeout asks for it), then folds away. Add it to the calendars, or set an alarm for it.
  * Several events? "Add" adds them all; the alarm is for the first one still ahead.
  */
 @Composable
@@ -1237,28 +1271,26 @@ private fun EventPrompt(
     onHide: () -> Unit,
     onAdd: () -> Unit,
     onRemind: (CalendarEvent, ReminderOption) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
     val now = remember(events) { System.currentTimeMillis() }
     val main = remember(events) { events.firstOrNull { it.end >= now } ?: events.firstOrNull() }
+    val a11y = LocalAccessibilityManager.current
     LaunchedEffect(visible, menu) {
         if (visible && !menu) {
-            delay(7_000)
+            delay(a11y?.calculateRecommendedTimeoutMillis(7_000, containsIcons = true, containsText = true, containsControls = true) ?: 7_000)
             onHide()
         }
     }
     AnimatedVisibility(
         visible = visible && main != null,
-        modifier = modifier,
-        enter = slideInVertically(tween(450)) { -it - 200 } + fadeIn(tween(450)),
-        exit = slideOutVertically(tween(300)) { -it - 200 } + fadeOut(tween(300)),
+        enter = expandVertically(tween(450)) + fadeIn(tween(450)),
+        exit = shrinkVertically(tween(300)) + fadeOut(tween(300)),
     ) {
         main?.let { e ->
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shadowElevation = 8.dp,
             ) {
                 Column(Modifier.padding(start = 20.dp, top = 12.dp, end = 12.dp, bottom = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1409,10 +1441,13 @@ private fun BlurPreview(source: Bitmap, lines: List<Redact.Box>?, start: Set<Red
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderChip(remindAt: Long, repeat: Rule?, onRemind: (Long, Rule?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var rule by remember(repeat, open) { mutableStateOf(repeat) } // starts on the saved rule each time the menu opens
+    var picking by remember { mutableStateOf(false) }
+    var pickRule by remember { mutableStateOf<Rule?>(null) } // [rule] resets when the menu closes, so keep the pick here
     Row {
         AssistChip(
             onClick = { open = true },
@@ -1439,6 +1474,7 @@ private fun ReminderChip(remindAt: Long, repeat: Rule?, onRemind: (Long, Rule?) 
             ).forEach { (label, at) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRemind(at, rule) })
             }
+            DropdownMenuItem(text = { Text(stringResource(R.string.remind_pick_time)) }, onClick = { pickRule = rule; open = false; picking = true })
             if (remindAt > 0L) {
                 DropdownMenuItem(text = { Text("Clear reminder") }, onClick = { open = false; onRemind(0L, null) })
             }
@@ -1465,6 +1501,24 @@ private fun ReminderChip(remindAt: Long, repeat: Rule?, onRemind: (Long, Rule?) 
                     )
                 }
             }
+        }
+    }
+    if (picking) {
+        // The next time the clock shows the picked time: later today, or tomorrow once it has passed.
+        val context = LocalContext.current
+        val start = remember { Calendar.getInstance().apply { if (remindAt > 0L) timeInMillis = remindAt } }
+        val state = rememberTimePickerState(start.get(Calendar.HOUR_OF_DAY), start.get(Calendar.MINUTE), DateFormat.is24HourFormat(context))
+        TimePickerDialog(
+            onDismissRequest = { picking = false },
+            title = { Text(stringResource(R.string.remind_pick_title)) },
+            confirmButton = {
+                TextButton(onClick = { picking = false; onRemind(Reminders.nextAt(state.hour, minute = state.minute), pickRule) }) {
+                    Text(stringResource(R.string.remind_pick_set))
+                }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text(stringResource(R.string.remind_pick_cancel)) } },
+        ) {
+            TimePicker(state)
         }
     }
 }
@@ -1508,6 +1562,7 @@ private fun NoteCard(player: NotePlayer, onDelete: () -> Unit) {
                     value = player.position.toFloat(),
                     onValueChange = { player.seekTo(it.toInt()) },
                     valueRange = 0f..max(player.duration, 1).toFloat(),
+                    colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.24f)),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(format(player.position), style = MaterialTheme.typography.labelMedium)

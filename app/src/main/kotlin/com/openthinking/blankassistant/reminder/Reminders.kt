@@ -39,6 +39,7 @@ import com.openthinking.blankassistant.widget.TodayWidget
 object Reminders {
     private const val CHANNEL_ID = "alarms" // "reminders" was a quiet channel; sound can't be changed on an existing one
     private const val SUGGEST_TAG = "suggest"
+    private const val SUGGEST_CHANNEL_ID = "suggestions" // a question, not an alarm: no alarm sound
     private const val EXTRA_BASE = "base"
     private const val EXTRA_AT = "at"
     private const val EXTRA_TITLE = "title"
@@ -50,12 +51,12 @@ object Reminders {
 
     fun hoursFromNow(h: Int) = System.currentTimeMillis() + h * DateUtils.HOUR_IN_MILLIS
 
-    /** Next time the clock hits [hour]:00, at least [daysAhead] days out (today's slot is skipped once it has passed). */
-    fun nextAt(hour: Int, daysAhead: Int = 0): Long {
+    /** Next time the clock hits [hour]:[minute], at least [daysAhead] days out (today's slot is skipped once it has passed). */
+    fun nextAt(hour: Int, daysAhead: Int = 0, minute: Int = 0): Long {
         val c = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, daysAhead)
             set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, 0)
+            set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
@@ -198,7 +199,9 @@ object Reminders {
     /** Asks the user before setting a reminder detected from a voice note transcript. */
     internal fun askSet(context: Context, image: Uri, base: String, title: String, at: Long) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        ensureChannel(context, nm)
+        nm.createNotificationChannel(
+            NotificationChannel(SUGGEST_CHANNEL_ID, context.getString(R.string.notif_channel_suggestions), NotificationManager.IMPORTANCE_DEFAULT),
+        )
         val open = PendingIntent.getActivity(
             context,
             base.hashCode() * 31 + 3,
@@ -227,14 +230,14 @@ object Reminders {
         )
         val setAction = Notification.Action.Builder(null, context.getString(R.string.action_set_reminder), setIntent).build()
         val noAction = Notification.Action.Builder(null, context.getString(R.string.action_no), noIntent).build()
-        val publicVersion = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+        val publicVersion = Notification.Builder(context, SUGGEST_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(context.getString(R.string.notif_suggest_title))
             .setContentText(context.getString(R.string.notif_reminder_public))
             .build()
         val body = "$title, ${formatSuggestTime(context, at)}"
-        val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+        val notification = Notification.Builder(context, SUGGEST_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(context.getString(R.string.notif_suggest_title))
             .setContentText(body)
             .setContentIntent(open)
@@ -314,13 +317,13 @@ object Reminders {
         }.getOrNull()
 
         val publicVersion = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(context.getString(R.string.notif_reminder))
             .setContentText(context.getString(R.string.notif_reminder_public))
             .build()
 
         val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)

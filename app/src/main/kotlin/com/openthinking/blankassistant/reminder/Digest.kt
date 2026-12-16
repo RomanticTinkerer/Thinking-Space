@@ -111,13 +111,13 @@ object Digest {
         val title = context.resources.getQuantityString(R.plurals.digest_title, entries.size, entries.size)
         val lines = entries.take(5).joinToString("\n") { it.title.lineSequence().first().trim() }
         val publicVersion = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(title)
             .build()
         nm.notify(
             NOTIFICATION_ID,
             Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_mic)
+                .setSmallIcon(R.drawable.ic_alarm)
                 .setContentTitle(title)
                 .setContentText(entries.take(3).joinToString(", ") { it.title.lineSequence().first().trim() })
                 .setStyle(Notification.BigTextStyle().bigText(lines))

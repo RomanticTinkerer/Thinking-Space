@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remind_pick_time">Pick a time</string>
+    <string name="remind_pick_title">Remind me at</string>
+    <string name="remind_pick_set">Set</string>
+    <string name="remind_pick_cancel">Cancel</string>
+    <string name="tag_removed">Removed %1$s</string>
+    <string name="notif_channel_suggestions">Reminder suggestions</string>
+</resources>
