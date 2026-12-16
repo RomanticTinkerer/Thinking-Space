@@ -107,10 +107,20 @@ class CaptureOverlayView(
     private val scrim = View(context).apply {
         setBackgroundColor(Color.BLACK) // pure black: OLED pixels stay off
         alpha = 0f
-        setOnClickListener { listener.onDismiss() }
+        contentDescription = context.getString(R.string.event_prompt_close)
+        setOnClickListener {
+            when {
+                busy -> Unit
+                noteOpen -> closeNote()
+                else -> listener.onDismiss()
+            }
+        }
     }
 
-    private val imageView = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
+    private val imageView = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_XY
+        contentDescription = context.getString(R.string.desc_screenshot)
+    }
 
     private val cropView = CropView(context, c.primary.fill).apply { visibility = GONE }
 
@@ -218,24 +228,26 @@ class CaptureOverlayView(
         for (chip in listOf(pinChip, remindChip, noteChip, shareChip, copyChip)) addView(chip, chipParams())
     }
 
-    /** Links, numbers, codes... found in the text: added after the fixed chips once the text has been read. */
+    /** Links, numbers, codes... found in the text: added before the fixed chips once the text has been read. */
     private val actionChips = mutableListOf<OptionChip>()
 
     /** Small pill-shaped options above the tiles. Scrolls sideways if a narrow screen cannot fit them all. */
     private val optionsRow = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
+        isHorizontalFadingEdgeEnabled = true
+        setFadingEdgeLength(dp(20f).toInt())
         overScrollMode = OVER_SCROLL_NEVER
         isFillViewport = true
         addView(chipRow, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
-    private val editButton = ActionButton(R.drawable.ic_edit, R.string.action_edit, c.primary).apply {
+    private val editButton = ActionButton(R.drawable.ic_edit, R.string.action_edit, c.secondary).apply {
         setOnClickListener { listener.onEdit() }
     }
     private val recordButton = ActionButton(R.drawable.ic_mic, R.string.action_record, c.secondary).apply {
         setOnClickListener { listener.onRecordToggle() }
     }
-    private val saveButton = ActionButton(R.drawable.ic_save, R.string.action_save, c.tertiary).apply {
+    private val saveButton = ActionButton(R.drawable.ic_save, R.string.action_save, c.primary).apply {
         setOnClickListener { listener.onSave() }
     }
 
@@ -283,7 +295,7 @@ class CaptureOverlayView(
         setImageResource(R.drawable.ic_delete)
         imageTintList = ColorStateList.valueOf(c.onSurface)
         contentDescription = context.getString(R.string.action_discard)
-        val pad = dp(10f).toInt()
+        val pad = dp(12f).toInt()
         setPadding(pad, pad, pad, pad)
         background = RippleDrawable(
             ColorStateList.valueOf(c.ripple),
@@ -306,7 +318,7 @@ class CaptureOverlayView(
         )
         val width = minOf(screenW - dp(32f).toInt(), dp(420f).toInt())
         addView(noteField, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
-        addView(optionsRow, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
+        addView(optionsRow, LinearLayout.LayoutParams(width, WRAP_CONTENT).apply { bottomMargin = dp(2f).toInt() })
         addView(pill, LinearLayout.LayoutParams(width, WRAP_CONTENT))
     }
 
@@ -353,6 +365,9 @@ class CaptureOverlayView(
     }
     private val eventClose = eventButton(R.drawable.ic_close, R.string.event_prompt_close, Color.TRANSPARENT, c.primary.content) {
         hideEvent()
+    }.apply {
+        val pad = dp(16f).toInt()
+        setPadding(pad, pad, pad, pad)
     }
 
     private val eventCard = LinearLayout(context).apply {
@@ -360,7 +375,7 @@ class CaptureOverlayView(
         gravity = Gravity.CENTER_VERTICAL
         visibility = GONE
         isClickable = true // taps on the card must not dismiss
-        setPadding(dp(18f).toInt(), dp(10f).toInt(), dp(8f).toInt(), dp(10f).toInt())
+        setPadding(dp(18f).toInt(), dp(8f).toInt(), dp(2f).toInt(), dp(8f).toInt())
         background = GradientDrawable().apply {
             cornerRadius = dp(28f)
             setColor(c.primary.fill)
@@ -376,7 +391,7 @@ class CaptureOverlayView(
         val size = dp(44f).toInt()
         addView(eventCalendar, LinearLayout.LayoutParams(size, size).apply { marginStart = dp(8f).toInt() })
         addView(eventRemind, LinearLayout.LayoutParams(size, size).apply { marginStart = dp(8f).toInt() })
-        addView(eventClose, LinearLayout.LayoutParams(dp(36f).toInt(), dp(36f).toInt()).apply { marginStart = dp(4f).toInt() })
+        addView(eventClose, LinearLayout.LayoutParams(dp(TOUCH_DP).toInt(), dp(TOUCH_DP).toInt()))
     }
 
     // Parts switched off in Settings, read again on each capture (see prepare).
@@ -775,14 +790,14 @@ class CaptureOverlayView(
     fun setActions(actions: List<TextAction>) {
         actionChips.forEach(chipRow::removeView)
         actionChips.clear()
-        for (action in actions) {
+        actions.forEachIndexed { index, action ->
             val chip = OptionChip().apply {
                 show(action.kind.icon, action.label, false)
                 isEnabled = !busy
                 setOnClickListener { listener.onTextAction(action) }
             }
             actionChips += chip
-            chipRow.addView(chip, chipParams())
+            chipRow.addView(chip, index, chipParams())
         }
     }
 
@@ -1126,19 +1141,26 @@ class CaptureOverlayView(
     private inner class OptionChip : LinearLayout(context) {
         private val iconView = ImageView(context)
         private val labelView = TextView(context)
+        private val pillView = LinearLayout(context)
 
         init {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
+            minimumWidth = dp(TOUCH_DP).toInt()
+            minimumHeight = dp(TOUCH_DP).toInt()
+
+            pillView.orientation = HORIZONTAL
+            pillView.gravity = Gravity.CENTER_VERTICAL
+            pillView.isDuplicateParentStateEnabled = true
             // A minimum, not a fixed height: with a big system font the pill grows instead of cutting the label.
-            minimumHeight = dp(CHIP_DP).toInt()
-            setPadding(dp(11f).toInt(), dp(6f).toInt(), dp(13f).toInt(), dp(6f).toInt())
-            addView(iconView, LayoutParams(dp(16f).toInt(), dp(16f).toInt()))
+            pillView.minimumHeight = dp(CHIP_DP).toInt()
+            pillView.setPadding(dp(11f).toInt(), dp(6f).toInt(), dp(13f).toInt(), dp(6f).toInt())
+            pillView.addView(iconView, LayoutParams(dp(16f).toInt(), dp(16f).toInt()))
             labelView.flex(DesignLanguages.default.type.labelLarge, 12.5f)
             labelView.oneLine()
-            addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6f).toInt() })
+            pillView.addView(labelView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6f).toInt() })
+            addView(pillView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
 
         fun show(icon: Int, text: String, active: Boolean) {
@@ -1151,7 +1173,7 @@ class CaptureOverlayView(
             iconView.imageTintList = ColorStateList.valueOf(tone.content)
             labelView.text = text
             labelView.setTextColor(tone.content)
-            background = RippleDrawable(ColorStateList.valueOf(c.ripple), shape(tone.fill), shape(Color.WHITE))
+            pillView.background = RippleDrawable(ColorStateList.valueOf(c.ripple), shape(tone.fill), shape(Color.WHITE))
             contentDescription = text
         }
 
@@ -1178,7 +1200,8 @@ class CaptureOverlayView(
     }
 
     private companion object {
-        const val DELETE_DP = 44f
+        const val DELETE_DP = 48f
+        const val TOUCH_DP = 48f
         const val TILE_DP = 60f
         const val TOP_MARGIN_DP = 56f
         const val BOTTOM_DP = 16f

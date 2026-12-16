@@ -3,11 +3,14 @@
 package com.openthinking.blankassistant
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,18 +92,31 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
     private var level by mutableFloatStateOf(0f)
     private var saving by mutableStateOf(false)
     private var cancelled = false
+    private var backPressedAt = 0L
     // Set when recording a note for an existing screenshot instead of a standalone memo.
     private val noteFor by lazy { intent.getStringExtra(EXTRA_NOTE_FOR) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val fromLock = intent.getBooleanExtra(EXTRA_FROM_LOCK, false)
         // Opened by the side key on the lock screen: show over the lock. It only records and saves.
-        if (intent.getBooleanExtra(EXTRA_FROM_LOCK, false)) {
+        if (fromLock) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
         enableEdgeToEdge()
         setContent {
+            BackHandler(enabled = !saving) {
+                if (recorder != null) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (backPressedAt == 0L || now - backPressedAt > BACK_DISCARD_MS) {
+                        backPressedAt = now
+                        Toast.makeText(this@MemoActivity, R.string.msg_back_to_discard, Toast.LENGTH_SHORT).show()
+                        return@BackHandler
+                    }
+                }
+                cancel()
+            }
             OtsTheme(forceDark = true) {
                 MemoScreen(
                     seconds = seconds,
@@ -119,9 +135,21 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
             }
         }
         if (intent.getBooleanExtra(EXTRA_AUTOSTART, true)) {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
-            else askMic.launch(Manifest.permission.RECORD_AUDIO)
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                begin()
+            } else if (fromLock) {
+                Toast.makeText(this, R.string.msg_need_mic, Toast.LENGTH_LONG).show()
+                finish()
+            } else {
+                askMic.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (recorder != null || saving) return
+        setIntent(intent)
     }
 
     private fun begin() {
@@ -184,6 +212,7 @@ class MemoActivity : ComponentActivity(), VoiceNoteRecorder.Callbacks {
         const val EXTRA_AUTOSTART = "autostart"
         const val EXTRA_FROM_LOCK = "from_lock"
         private const val MAX_AMPLITUDE = 32767f
+        private const val BACK_DISCARD_MS = 2_000L
     }
 }
 

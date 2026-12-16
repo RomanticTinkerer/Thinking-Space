@@ -17,6 +17,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.service.voice.VoiceInteractionSession
 import android.text.format.DateFormat
 import android.view.View
@@ -99,6 +100,7 @@ class AssistSession(sessionContext: Context) :
     /** What to do as soon as an in-flight recording has been finalised (the user tapped Save/Edit mid-recording). */
     private var pending: Pending? = null
     private var busy = false
+    private var backPressedAt = 0L
     private var screenshotTimeout: Job? = null
 
     // The option chips. All of it is applied to the saved screenshot, so nothing is stored if the user discards.
@@ -276,6 +278,15 @@ class AssistSession(sessionContext: Context) :
     }
 
     override fun onBackPressed() {
+        if (busy) return
+        if (recorder != null) {
+            val now = SystemClock.elapsedRealtime()
+            if (backPressedAt == 0L || now - backPressedAt > BACK_DISCARD_MS) {
+                backPressedAt = now
+                toast(R.string.msg_back_to_discard)
+                return
+            }
+        }
         finish()
     }
 
@@ -602,6 +613,7 @@ class AssistSession(sessionContext: Context) :
         savedBaseName = null
         pending = null
         busy = false
+        backPressedAt = 0L
         ocrText = null
         events = emptyList()
         event = null
@@ -639,6 +651,7 @@ class AssistSession(sessionContext: Context) :
         const val EXTRA_EDITED = "com.openthinking.blankassistant.EDITED"
         private const val SCREENSHOT_TIMEOUT_MS = 1_500L
         private const val OCR_DELAY_MS = 1_200L
+        private const val BACK_DISCARD_MS = 2_000L
         private const val EDITOR_ACTIVITY = "com.openthinking.blankassistant.editor.EditorActivity"
     }
 }

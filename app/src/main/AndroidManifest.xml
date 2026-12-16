@@ -48,6 +48,7 @@
         -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
@@ -78,7 +79,8 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:label="@string/shortcut_memo_short" />
+            android:label="@string/shortcut_memo_short"
+            android:launchMode="singleTop" />
 
         <!--
             Snap: opens the camera app and saves the photo. Launcher shortcut and Quick Settings tile open this.
@@ -109,6 +111,7 @@
         <!-- "Share to Thinking Space": saves shared text, links, images and audio, then closes. -->
         <activity
             android:name=".ShareReceiverActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
             android:excludeFromRecents="true"
             android:label="@string/app_name"

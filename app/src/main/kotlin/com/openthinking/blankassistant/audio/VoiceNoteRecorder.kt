@@ -1,7 +1,12 @@
 package com.openthinking.blankassistant.audio
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import com.dimowner.audiorecorder.v2.audio.AudioInput
 import com.dimowner.audiorecorder.v2.audio.AudioRecorderV2
 import com.dimowner.audiorecorder.v2.audio.RecorderEvent
@@ -41,6 +46,7 @@ class VoiceNoteRecorder(
     }
 
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val engine: RecorderV2 = AudioRecorderV2(appContext, engineScope)
 
     private var eventsJob: Job? = null
@@ -48,6 +54,12 @@ class VoiceNoteRecorder(
     private var durationMs = 0L
     private var delivered = false
     private var discarded = false
+    private var focusRequest: AudioFocusRequest? = null
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            stop()
+        }
+    }
 
     /** True from [start] until the engine has finished writing the file (or failed). */
     val isActive: Boolean get() = file != null && !delivered
@@ -68,11 +80,24 @@ class VoiceNoteRecorder(
         delivered = false
         discarded = false
 
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener(focusListener, Handler(Looper.getMainLooper()))
+            .build()
+        if (audioManager?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            focusRequest = request
+        }
+
         // UNDISPATCHED: collection must be registered before start(), or early events are lost.
         eventsJob = uiScope.launch(start = CoroutineStart.UNDISPATCHED) {
             engine.subscribeRecorderEvents().collect(::onEvent)
         }
-        return engine.startRecording(
+        val started = engine.startRecording(
             outputFile = out,
             channelCount = 1,
             sampleRate = SAMPLE_RATE_HZ,
@@ -80,6 +105,8 @@ class VoiceNoteRecorder(
             maxRecordingDurationMills = MAX_DURATION_MS,
             audioInput = AudioInput.Mic(MediaRecorder.AudioSource.MIC),
         )
+        if (!started) finish(success = false)
+        return started
     }
 
     /** Ends the recording. The result arrives via [Callbacks.onFinished]. */
@@ -118,6 +145,10 @@ class VoiceNoteRecorder(
         delivered = true
         eventsJob?.cancel()
         eventsJob = null
+        focusRequest?.let {
+            audioManager?.abandonAudioFocusRequest(it)
+            focusRequest = null
+        }
         val recorded = file
         file = null
         if (success && !discarded && recorded != null && recorded.length() > 0L) {
