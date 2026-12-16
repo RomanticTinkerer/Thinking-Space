@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -297,8 +298,8 @@ internal fun SmartCanvas(base: Bitmap, smart: SmartState) {
 @Composable
 internal fun SmartPanel(base: Bitmap, smart: SmartState, onResult: (Bitmap) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SmartMode.entries.toList()) { m ->
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmartMode.entries.forEach { m ->
                 FilterChip(
                     selected = smart.mode == m,
                     enabled = !smart.busy,
@@ -343,10 +344,17 @@ internal fun SmartPanel(base: Bitmap, smart: SmartState, onResult: (Bitmap) -> U
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = smart.adding, onClick = { smart.adding = true }, label = { Text("Add") })
                 FilterChip(selected = !smart.adding, onClick = { smart.adding = false }, label = { Text("Remove") })
-                TextButton(onClick = { smart.undoTap(base) }, enabled = smart.taps.isNotEmpty() && !smart.busy) { Text("Undo") }
+                TextButton(
+                    onClick = { smart.undoTap(base) },
+                    enabled = smart.taps.isNotEmpty() && !smart.busy,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = Color.White,
+                        disabledContentColor = Color.White.copy(alpha = 0.5f),
+                    ),
+                ) { Text("Undo") }
                 Box(Modifier.weight(1f))
                 Button(onClick = { smart.applyMask(base, onResult) }, enabled = smart.mask != null && !smart.busy) {
-                    Text(if (smart.mode == SmartMode.Cutout) "Cut out" else "Blur")
+                    Text("Apply")
                 }
             }
         }

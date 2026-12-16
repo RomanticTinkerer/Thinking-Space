@@ -1,5 +1,6 @@
 package com.openthinking.blankassistant.ui
 
+import android.app.Activity
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.SharedPreferences
@@ -21,6 +22,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 import com.dot.gallery.R
 import com.materialkolor.dynamicColorScheme
 import java.util.concurrent.atomic.AtomicBoolean
@@ -193,6 +197,13 @@ fun OtsTheme(forceDark: Boolean? = null, content: @Composable () -> Unit) {
         DesignConfig.ThemeMode.System -> isSystemInDarkTheme()
         DesignConfig.ThemeMode.Light -> false
         DesignConfig.ThemeMode.Dark -> true
+    }
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        val bars = WindowInsetsControllerCompat(window, view)
+        bars.isAppearanceLightStatusBars = !dark
+        bars.isAppearanceLightNavigationBars = !dark
     }
     val colors = remember(settings, dark, wallpaperTick.intValue) { appColorScheme(context, dark, settings) }
     MaterialExpressiveTheme(

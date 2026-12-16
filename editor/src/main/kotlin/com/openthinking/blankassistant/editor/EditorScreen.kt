@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.PhotoFilter
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -109,8 +110,9 @@ fun EditorScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var base by remember(source) { mutableStateOf(source) }
-    var tab by remember { mutableStateOf(Tab.Adjust) }
+    var tab by remember { mutableStateOf(Tab.Crop) }
     var cropping by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var showTextOverlay by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     // Work to run once the painter has baked pending markup into [base].
@@ -173,8 +175,12 @@ fun EditorScreen(
     }
 
     val locked = saving || working
+    val hasChanges = base !== source || !look.isDefault || !markup.isEmpty
+    fun tryCancel() {
+        if (hasChanges) confirmDiscard = true else onCancel()
+    }
 
-    BackHandler(enabled = !saving) { onCancel() }
+    BackHandler(enabled = !saving) { tryCancel() }
 
     Box(
         modifier = Modifier
@@ -198,7 +204,7 @@ fun EditorScreen(
                     icon = Icons.Outlined.Close,
                     description = stringResource(R.string.editor_close),
                     enabled = !saving,
-                    onClick = onCancel
+                    onClick = { tryCancel() }
                 )
                 Text(tab.label, style = MaterialTheme.typography.titleLargeEmphasized, color = Color.White)
                 RoundIconButton(
@@ -278,7 +284,7 @@ fun EditorScreen(
                         onCropRect = { rect ->
                             base = cropBitmap(current, rect)
                             cropping = false
-                            tab = Tab.Markup
+                            tab = Tab.Markup // the check here applies the crop; on Markup it saves
                         }
                     )
                 }
@@ -365,6 +371,20 @@ fun EditorScreen(
                     showTextOverlay = false
                 },
                 onRemove = { showTextOverlay = false }
+            )
+        }
+
+        if (confirmDiscard) {
+            AlertDialog(
+                onDismissRequest = { confirmDiscard = false },
+                title = { Text("Discard edits?") },
+                text = { Text("Your changes to this image won't be saved.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmDiscard = false; onCancel() }) { Text("Discard") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") }
+                },
             )
         }
     }

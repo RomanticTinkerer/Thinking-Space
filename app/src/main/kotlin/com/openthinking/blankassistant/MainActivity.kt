@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -110,6 +112,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,11 +121,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.openthinking.blankassistant.asr.Transcriber
@@ -167,8 +173,20 @@ class MainActivity : ComponentActivity() {
     private var pendingRestoreUri: Uri? = null
 
     private val role = AssistantRoleLauncher(this)
-    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { hasMic = it }
-    private val askNotification = registerForActivityResult(ActivityResultContracts.RequestPermission()) { hasNotification = it }
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasMic = granted
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            openAppSettings()
+        }
+    }
+    private val askNotification = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasNotification = granted
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            openNotificationSettings()
+        }
+    }
 
     private val createBackupDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         // File first, password second, like restore, so a recreate can't strand a file with no password.
@@ -345,6 +363,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openAppSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        runCatching { startActivity(intent) }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        runCatching { startActivity(intent) }.onFailure { openAppSettings() }
+    }
+
     companion object {
         const val EXTRA_REQUEST_MIC = "request_mic"
     }
@@ -441,12 +469,17 @@ private fun SettingsScreen(
     }
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val mainListState = rememberLazyListState()
+    LaunchedEffect(page) {
+        scroll.state.heightOffset = 0f
+        scroll.state.contentOffset = 0f
+    }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(page?.title ?: "Settings") },
+                title = { Text(page?.title ?: "Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 subtitle = { Text(if (page == null) "Thinking Space" else "Settings") },
                 navigationIcon = {
                     FilledTonalIconButton(onClick = { if (page != null) page = null else onBack() }) {
@@ -459,7 +492,9 @@ private fun SettingsScreen(
     ) { padding ->
         CompositionLocalProvider(LocalShowDescriptions provides showDescriptions) {
         AnimatedContent(page, label = "settings page") { p ->
+        val listState = if (p == null) mainListState else rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 20.dp,
@@ -479,7 +514,6 @@ private fun SettingsScreen(
                                     SettingRow(
                                         entry.icon, entry.title, entry.summary,
                                         onClick = { page = entry },
-                                        trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
                                     )
                                 }
                             }.toTypedArray(),
@@ -489,7 +523,7 @@ private fun SettingsScreen(
             }
             if (p == Page.Assistant) item {
                 Section(
-                    "Assistant",
+                    null,
                     {
                         SettingRow(
                             Icons.Rounded.AutoAwesome, "Default assistant",
@@ -553,7 +587,7 @@ private fun SettingsScreen(
             }
             if (p == Page.Features) item {
                 Section(
-                    "Features",
+                    null,
                     {
                         FeatureRow(
                             Icons.Rounded.TextFields, "Text in images", AppSettings.FEAT_TEXT,
@@ -593,7 +627,7 @@ private fun SettingsScreen(
                                 prefs.edit().putBoolean(AppSettings.TODO_NOTIFY, todoNotify).apply()
                                 if (todoNotify && !hasNotification) onNotification()
                             },
-                            trailing = { Switch(checked = todoNotify, onCheckedChange = null) },
+                            checked = todoNotify,
                         )
                     },
                     {
@@ -614,7 +648,7 @@ private fun SettingsScreen(
                             Icons.Rounded.Mic, "Write voice notes out as text",
                             "Runs on your phone, English only, so voice notes are searchable. Off: notes stay audio only.",
                             onClick = { transcribe = !transcribe; prefs.edit().putBoolean(Transcriber.PREF_KEY, transcribe).apply() },
-                            trailing = { Switch(checked = transcribe, onCheckedChange = null) },
+                            checked = transcribe,
                         )
                     },
                     {
@@ -633,18 +667,11 @@ private fun SettingsScreen(
                                 !transcribe -> "Turn on writing voice notes out as text first."
                                 else -> null
                             },
-                            onClick = if (canModel) {
-                                {
-                                    smartIntents = !smartIntents
-                                    AppSettings.setSmartIntents(context, smartIntents)
-                                }
-                            } else null,
-                            trailing = {
-                                Switch(
-                                    checked = smartIntents && canModel,
-                                    onCheckedChange = null,
-                                    enabled = canModel,
-                                )
+                            enabled = canModel,
+                            checked = smartIntents && canModel,
+                            onClick = {
+                                smartIntents = !smartIntents
+                                AppSettings.setSmartIntents(context, smartIntents)
                             },
                         )
                     },
@@ -652,7 +679,7 @@ private fun SettingsScreen(
             }
             if (p == Page.Gallery) item {
                 Section(
-                    "Gallery",
+                    null,
                     { FeatureRow(Icons.Rounded.Insights, "Memory count", AppSettings.GAL_HERO, "The card at the top with how many memories, pins and voice notes you have.") },
                     { FeatureRow(Icons.Rounded.Campaign, "Default assistant banner", AppSettings.GAL_BANNER, "The reminder to set Thinking Space as the default assistant.") },
                     { FeatureRow(Icons.Rounded.Search, "Search bar", AppSettings.GAL_SEARCH) },
@@ -667,7 +694,7 @@ private fun SettingsScreen(
                             Icons.Rounded.Apps, "Tab for each app",
                             "Adds a tab in the gallery for every app you took a screenshot in.",
                             onClick = { groupByApp = !groupByApp; prefs.edit().putBoolean(AppSettings.GROUP_BY_APP, groupByApp).apply() },
-                            trailing = { Switch(checked = groupByApp, onCheckedChange = null) },
+                            checked = groupByApp,
                         )
                     },
                     { FeatureRow(Icons.Rounded.Checklist, "To-dos", AppSettings.GAL_TODOS, "The dock at the bottom that switches to the list of to-dos.") },
@@ -681,7 +708,7 @@ private fun SettingsScreen(
             }
             if (p == Page.Memory) item {
                 Section(
-                    "Memory screen",
+                    null,
                     { FeatureRow(Icons.Rounded.Alarm, "Reminder chip", AppSettings.VIEW_REMIND) },
                     { FeatureRow(Icons.Rounded.Done, "Done chip", AppSettings.VIEW_DONE) },
                     { FeatureRow(Icons.Rounded.Sell, "Tags", AppSettings.VIEW_TAGS) },
@@ -719,11 +746,16 @@ private fun SettingsScreen(
                                 Digest.arm(context)
                                 if (digest && !hasNotification) onNotification()
                             },
-                            trailing = { Switch(checked = digest, onCheckedChange = null) },
+                            checked = digest,
                         )
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "Time", status = timeText(context, digestMinute), onClick = { pickDigestTime = true })
+                        SettingRow(
+                            Icons.Rounded.Schedule, "Time",
+                            status = timeText(context, digestMinute),
+                            onClick = { pickDigestTime = true },
+                            enabled = digest,
+                        )
                     },
                 )
             }
@@ -735,14 +767,24 @@ private fun SettingsScreen(
                             Icons.Rounded.Bedtime, "Quiet hours",
                             "Snoozed reminders, and the ones Remind me sets for an event, wait until quiet hours end. Times you pick yourself don't move.",
                             onClick = { quiet = !quiet; prefs.edit().putBoolean(AppSettings.QUIET, quiet).apply() },
-                            trailing = { Switch(checked = quiet, onCheckedChange = null) },
+                            checked = quiet,
                         )
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "From", status = timeText(context, quietStart), onClick = { pickQuiet = AppSettings.QUIET_START })
+                        SettingRow(
+                            Icons.Rounded.Schedule, "From",
+                            status = timeText(context, quietStart),
+                            onClick = { pickQuiet = AppSettings.QUIET_START },
+                            enabled = quiet,
+                        )
                     },
                     {
-                        SettingRow(Icons.Rounded.Schedule, "To", status = timeText(context, quietEnd), onClick = { pickQuiet = AppSettings.QUIET_END })
+                        SettingRow(
+                            Icons.Rounded.Schedule, "To",
+                            status = timeText(context, quietEnd),
+                            onClick = { pickQuiet = AppSettings.QUIET_END },
+                            enabled = quiet,
+                        )
                     },
                 )
             }
@@ -755,7 +797,7 @@ private fun SettingsScreen(
                             Icons.AutoMirrored.Rounded.Notes, "Show descriptions",
                             "A line under each setting that says what it does.",
                             onClick = { showDescriptions = !showDescriptions; prefs.edit().putBoolean(AppSettings.SHOW_DESCRIPTIONS, showDescriptions).apply() },
-                            trailing = { Switch(checked = showDescriptions, onCheckedChange = null) },
+                            checked = showDescriptions,
                         )
                     },
                 )
@@ -768,7 +810,7 @@ private fun SettingsScreen(
                             Icons.Rounded.Info, "Hide the status bar",
                             "Saved screenshots are cut below the clock and battery.",
                             onClick = { hideStatusBar = !hideStatusBar; prefs.edit().putBoolean(AppSettings.HIDE_STATUS_BAR, hideStatusBar).apply() },
-                            trailing = { Switch(checked = hideStatusBar, onCheckedChange = null) },
+                            checked = hideStatusBar,
                         )
                     },
                     {
@@ -776,7 +818,7 @@ private fun SettingsScreen(
                             Icons.Rounded.Crop, "Crop outline",
                             "Crop handles show on the screenshot as soon as you take it. The delete button moves to the top-right corner of the screen.",
                             onClick = { cropOutline = !cropOutline; prefs.edit().putBoolean(AppSettings.CROP_OUTLINE, cropOutline).apply() },
-                            trailing = { Switch(checked = cropOutline, onCheckedChange = null) },
+                            checked = cropOutline,
                         )
                     },
                 )
@@ -812,7 +854,7 @@ private fun SettingsScreen(
                                 calendarNotes = !calendarNotes
                                 AppSettings.setCalendarNotes(context, calendarNotes)
                             },
-                            trailing = { Switch(checked = calendarNotes, onCheckedChange = null) },
+                            checked = calendarNotes,
                         )
                     },
                     {
@@ -836,7 +878,7 @@ private fun SettingsScreen(
                     "Never"
                 }
                 Section(
-                    "Backup",
+                    null,
                     {
                         SettingRow(
                             Icons.Rounded.Backup, "Back up everything",
@@ -863,7 +905,7 @@ private fun SettingsScreen(
             }
             if (p == Page.About) item {
                 Section(
-                    "About",
+                    null,
                     { SettingRow(Icons.Rounded.Info, "Version", status = version) },
                     { SettingRow(Icons.Rounded.Code, "Source code", status = "github.com/RomanticTinkerer/Thinking-Space", onClick = { onOpen(REPO) }) },
                     {
@@ -982,15 +1024,17 @@ private fun PasswordDialog(
 
 /** A titled group of rows. Outer corners are big, the corners between rows are small, so they read as one list. */
 @Composable
-private fun Section(title: String, vararg rows: @Composable () -> Unit) {
+private fun Section(title: String?, vararg rows: @Composable () -> Unit) {
     val design = LocalDesign.current
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.labelLargeEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-        )
+        if (title != null) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+            )
+        }
         rows.forEachIndexed { i, row ->
             val top = if (i == 0) design.heroCorner else design.joinCorner
             val bottom = if (i == rows.lastIndex) design.heroCorner else design.joinCorner
@@ -1010,7 +1054,7 @@ private fun FeatureRow(icon: ImageVector, title: String, key: String, subtitle: 
     SettingRow(
         icon, title, subtitle,
         onClick = { on = !on; prefs.edit().putBoolean(key, on).apply() },
-        trailing = { Switch(checked = on, onCheckedChange = null) },
+        checked = on,
     )
 }
 
@@ -1025,12 +1069,25 @@ private fun SettingRow(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     status: String? = null,
+    enabled: Boolean = true,
+    checked: Boolean? = null,
 ) {
     val line = listOfNotNull(status, subtitle.takeIf { LocalShowDescriptions.current }).joinToString(" ")
+    val contentAlpha = if (enabled) 1f else 0.38f
+    val rowModifier = when {
+        checked != null -> Modifier.toggleable(
+            value = checked,
+            enabled = enabled && onClick != null,
+            role = Role.Switch,
+            onValueChange = { onClick?.invoke() },
+        )
+        onClick != null -> Modifier.clickable(enabled = enabled, onClick = onClick)
+        else -> Modifier
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(rowModifier)
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1038,16 +1095,26 @@ private fun SettingRow(
         Box(
             modifier = Modifier
                 .size(48.dp)
+                .alpha(contentAlpha)
                 .clip(MaterialShapes.Cookie6Sided.toShape())
                 .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f).alpha(contentAlpha), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
             if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        trailing?.invoke()
+        when {
+            checked != null -> Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+            trailing != null -> trailing()
+            onClick != null -> Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.alpha(contentAlpha),
+            )
+        }
     }
 }

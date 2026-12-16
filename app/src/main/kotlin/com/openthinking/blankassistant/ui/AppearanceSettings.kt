@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,6 +55,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -152,6 +156,7 @@ fun AppearanceSettings() {
                         SwitchRow(
                             Icons.Rounded.DarkMode, "Pure black",
                             "Uses true black in dark mode. This can save battery on some screens.", s.pureBlack,
+                            enabled = s.mode != DesignConfig.ThemeMode.Light,
                         ) { on -> update { it.copy(pureBlack = on) } }
                     }
                 }
@@ -229,7 +234,7 @@ private fun PresetPicker(s: DesignSettings, update: Update) {
         {
             Titled(family) {
                 presets.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { preset ->
                             PresetTile(
                                 name = preset.label.removePrefix(family).trim().ifEmpty { preset.label },
@@ -237,7 +242,7 @@ private fun PresetPicker(s: DesignSettings, update: Update) {
                                 palette = preset.palette,
                                 selected = preset == s.preset,
                                 onClick = { update { it.copy(preset = preset) } },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -366,12 +371,13 @@ private fun Swatch(color: Color, name: String, selected: Boolean, icon: ImageVec
     Box(
         modifier = Modifier
             .size(48.dp)
+            .clip(CircleShape)
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+            .semantics { contentDescription = name }
             .then(if (selected) Modifier.border(3.dp, c.primary, CircleShape) else Modifier)
             .padding(6.dp)
             .clip(CircleShape)
-            .background(color)
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .semantics { contentDescription = name },
+            .background(color),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {
@@ -555,26 +561,38 @@ private fun Titled(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    val contentAlpha = if (enabled) 1f else 0.38f
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Switch) { onChange(!checked) }
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(
-            Modifier.size(48.dp).clip(MaterialShapes.Cookie6Sided.toShape()).background(MaterialTheme.colorScheme.secondaryContainer),
+            Modifier
+                .size(48.dp)
+                .alpha(contentAlpha)
+                .clip(MaterialShapes.Cookie6Sided.toShape())
+                .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f).alpha(contentAlpha), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
             if (LocalShowDescriptions.current) {
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -591,6 +609,7 @@ private fun <T> Connected(options: List<Pair<T, String>>, selected: T, onChange:
                 checked = selected == value,
                 onCheckedChange = { onChange(value) },
                 modifier = Modifier.weight(1f),
+                colors = ToggleButtonDefaults.toggleButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                 shapes = when (i) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
